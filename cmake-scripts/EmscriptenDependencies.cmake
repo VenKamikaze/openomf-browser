@@ -21,6 +21,27 @@ function(omf_wasm_library TARGET LIBNAME)
         INTERFACE_INCLUDE_DIRECTORIES "${OMF_WASM_PREFIX}/include")
 endfunction()
 
+# Emscripten's sdl2 port comes from the SDL 2 checkout scripts/setup-emsdk.sh
+# made (EMCC_LOCAL_PORTS, set by build-deps/env.sh): without it, emcc
+# downloads a GitHub archive. The value seen at configure time is kept and
+# passed to every compile and link, so that a build started from a shell
+# without env.sh (an IDE, or CMake re-running itself) uses it too; a
+# configure with env.sh sourced takes its current value.
+set(OMF_EMCC_LOCAL_PORTS "" CACHE STRING
+    "EMCC_LOCAL_PORTS for every emcc call (scripts/setup-emsdk.sh writes it to build-deps/env.sh)")
+if(DEFINED ENV{EMCC_LOCAL_PORTS} AND NOT "$ENV{EMCC_LOCAL_PORTS}" STREQUAL "${OMF_EMCC_LOCAL_PORTS}")
+    set(OMF_EMCC_LOCAL_PORTS "$ENV{EMCC_LOCAL_PORTS}" CACHE STRING "" FORCE)
+endif()
+if(OMF_EMCC_LOCAL_PORTS)
+    set(CMAKE_C_COMPILER_LAUNCHER
+        "${CMAKE_COMMAND}" -E env "EMCC_LOCAL_PORTS=${OMF_EMCC_LOCAL_PORTS}" ${CMAKE_C_COMPILER_LAUNCHER})
+    set(CMAKE_C_LINKER_LAUNCHER
+        "${CMAKE_COMMAND}" -E env "EMCC_LOCAL_PORTS=${OMF_EMCC_LOCAL_PORTS}" ${CMAKE_C_LINKER_LAUNCHER})
+else()
+    message(WARNING "EMCC_LOCAL_PORTS is not set (source build-deps/env.sh): emcc will download "
+        "Emscripten's sdl2 port from GitHub")
+endif()
+
 # SDL2: the port's headers are <SDL.h> through -isystem .../include/SDL2.
 # SDL2main has nothing to do in the browser.
 add_library(openomf::SDL2 INTERFACE IMPORTED)

@@ -32,7 +32,7 @@
 set -euo pipefail
 
 case "${1:-}" in
-	-h|--help) sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d;s/^# \{0,1\}//'; exit 0 ;;
+	-h|--help) sed -n '4,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d;s/^# \{0,1\}//'; exit 0 ;;
 	"") ;;
 	*) echo "setup-emsdk.sh: unknown option $1 (see --help)" >&2; exit 2 ;;
 esac
@@ -112,6 +112,7 @@ else
 	log "cloning SDL $SDL2_TAG into $SDL2_DIR"
 	git -c advice.detachedHead=false clone -q --depth 1 --branch "$SDL2_TAG" \
 		https://github.com/libsdl-org/SDL.git "$SDL2_DIR"
+	sdl2_new=1
 fi
 
 # --- CMake ---------------------------------------------------------------
@@ -154,6 +155,24 @@ if [ -f "$env_file" ] && [ "$(cat "$env_file")" = "$env_new" ]; then
 else
 	printf '%s\n' "$env_new" > "$env_file"
 	log "wrote $env_file"
+	sdl2_new=1
+fi
+
+# Emscripten copies a local port into its cache once and then keeps that
+# copy (7.0.5's early-out compares the dates the wrong way round, so a newer
+# checkout is never picked up), so a new SDL 2 checkout needs the old copy
+# and the library built from it cleared. Only the sdl2 port is touched.
+if [ "${sdl2_new:-0}" = 1 ]; then
+	if [ -f "$emsdk_marker" ]; then
+		log "clearing Emscripten's cached sdl2 port for the new SDL 2 checkout"
+		# shellcheck source=/dev/null
+		(source "$env_file" &&
+			rm -rf "$(em-config CACHE)/ports/sdl2" &&
+			embuilder clear sdl2 >/dev/null 2>&1)
+	else
+		log "note: if this emsdk built the sdl2 port from another SDL 2 checkout before, run there:"
+		log "  rm -rf \"\$(em-config CACHE)/ports/sdl2\" && embuilder clear sdl2"
+	fi
 fi
 
 if ! command -v flex >/dev/null; then

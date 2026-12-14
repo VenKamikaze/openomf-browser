@@ -19,6 +19,7 @@ jobs:
     steps:
     - uses: actions/checkout@v7
       with:
+        submodules: true
         fetch-depth: 0
     - name: Build MSVC binary
       uses: ./.github/actions/build_msvc
@@ -32,6 +33,7 @@ jobs:
     steps:
     - uses: actions/checkout@v7
       with:
+        submodules: true
         fetch-depth: 0
     - name: Build Ubuntu binary
       uses: ./.github/actions/build_ubuntu
@@ -41,6 +43,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
     - uses: actions/checkout@v7
+      with:
+        submodules: true
     - name: Build Ubuntu binary
       uses: ./.github/actions/build_appimage
 
@@ -50,6 +54,7 @@ jobs:
     steps:
     - uses: actions/checkout@v7
       with:
+        submodules: true
         fetch-depth: 0
     - name: Build MacOS ARM binary
       uses: ./.github/actions/build_macos_arm
@@ -61,6 +66,7 @@ jobs:
     steps:
     - uses: actions/checkout@v7
       with:
+        submodules: true
         fetch-depth: 0
 
     - uses: actions/download-artifact@v8

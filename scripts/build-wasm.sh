@@ -29,7 +29,7 @@ BUILD_DIR="${BUILD_DIR:-$root/build-web}"
 JOBS="${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}"
 
 case "${1:-}" in
-	-h|--help) sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d;s/^# \{0,1\}//'; exit 0 ;;
+	-h|--help) sed -n '4,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d;s/^# \{0,1\}//'; exit 0 ;;
 	clean) rm -rf "$BUILD_DIR"; echo "build-wasm.sh: removed $BUILD_DIR"; exit 0 ;;
 esac
 
@@ -37,6 +37,7 @@ if [ ! -f "$DEPS_DIR/env.sh" ]; then
 	echo "build-wasm.sh: $DEPS_DIR/env.sh not found, run scripts/setup-emsdk.sh first" >&2
 	exit 1
 fi
+DEPS_DIR="$(cd "$DEPS_DIR" && pwd)"
 if [ ! -f "$root/ext/enet/include/enet/enet.h" ] || [ ! -f "$root/ext/vnet/CMakeLists.txt" ]; then
 	echo "build-wasm.sh: the ext/enet and ext/vnet submodules are missing: git submodule update --init" >&2
 	exit 1
@@ -46,6 +47,15 @@ DEPS_DIR="$DEPS_DIR" JOBS="$JOBS" "$root/scripts/fetch-deps.sh"
 
 # shellcheck source=/dev/null
 source "$DEPS_DIR/env.sh"
+
+# A build directory configured with another Emscripten (another emsdk) cannot be reused.
+toolchain_now="$(dirname "$(command -v emcc)")/cmake/Modules/Platform/Emscripten.cmake"
+toolchain_cached="$(sed -n 's/^CMAKE_TOOLCHAIN_FILE:[A-Z]*=//p' "$BUILD_DIR/CMakeCache.txt" 2>/dev/null || true)"
+if [ -n "$toolchain_cached" ] && [ "$(readlink -f "$toolchain_cached")" != "$(readlink -f "$toolchain_now")" ]; then
+	echo "build-wasm.sh: $BUILD_DIR was configured with another Emscripten ($toolchain_cached)," >&2
+	echo "build-wasm.sh: env.sh now gives $toolchain_now: run scripts/build-wasm.sh clean first" >&2
+	exit 1
+fi
 
 emcmake cmake -S "$root" -B "$BUILD_DIR" \
 	-DCMAKE_BUILD_TYPE="${BUILD_TYPE:-Release}" \

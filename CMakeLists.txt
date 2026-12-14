@@ -558,10 +558,11 @@ if(EMSCRIPTEN)
         -sSTACK_SIZE=1MB
         -sENVIRONMENT=web
         -lidbfs.js
-        # Packaged files (D7): the engine's own resources and the language
-        # files at /omf/resources (the game data joins them at run time),
-        # the shaders at /omf/shaders.
-        "SHELL:--preload-file ${CMAKE_BINARY_DIR}/resources@/omf/resources"
+        # Packaged files (D7): the engine's own resources at /omf/resources
+        # (the language files are added by BuildLanguages.cmake, the game
+        # data joins them at run time), the shaders at /omf/shaders.
+        "SHELL:--preload-file ${CMAKE_SOURCE_DIR}/resources/openomf.bk@/omf/resources/openomf.bk"
+        "SHELL:--preload-file ${CMAKE_SOURCE_DIR}/resources/gamecontrollerdb/gamecontrollerdb.txt@/omf/resources/gamecontrollerdb.txt"
         "SHELL:--preload-file ${CMAKE_SOURCE_DIR}/shaders@/omf/shaders"
     )
     # Relink when a packaged file changes.

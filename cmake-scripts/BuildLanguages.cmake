@@ -49,6 +49,10 @@ add_custom_target(build_languages DEPENDS ${BUILD_LANG_OUTPUTS} SOURCES ${BUILD_
 add_dependencies(openomf build_languages)
 
 if(EMSCRIPTEN)
-    # The browser build packages them (CMakeLists.txt): relink when they change.
+    # The browser build packages them at /omf/resources, and relinks when they change.
+    foreach(OUTPUT ${BUILD_LANG_OUTPUTS})
+        get_filename_component(NAME "${OUTPUT}" NAME)
+        target_link_options(openomf PRIVATE "SHELL:--preload-file ${OUTPUT}@/omf/resources/${NAME}")
+    endforeach()
     set_property(TARGET openomf APPEND PROPERTY LINK_DEPENDS ${BUILD_LANG_OUTPUTS})
 endif()

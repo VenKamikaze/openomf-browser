@@ -15,6 +15,8 @@ jobs:
       image: ghcr.io/pspdev/pspdev:v20261001
     steps:
       - uses: actions/checkout@v7
+        with:
+          submodules: true
       - name: Install build tools
         run: apk add --no-cache build-base ninja curl unzip zip tar sdl2-dev pkgconf enet-dev libxmp-dev opusfile-dev libpng-dev
       - name: Trust checkout in build container
@@ -31,7 +33,7 @@ jobs:
           cmake -S . -B build/host -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DUSE_MINIUPNPC=OFF -DUSE_NATPMP=OFF \
-            -DUSE_CONFUSE=OFF -DUSE_ZIP=OFF -DENABLE_MODMANAGER=OFF \
+            -DUSE_CONFUSE=OFF -DUSE_ZIP=OFF -DENABLE_MODMANAGER=OFF -DUSE_VNET=OFF \
             -DOMF_AUDIO_BACKENDS=null -DOMF_VIDEO_RENDERERS=null
       - name: Build host languages
         run: cmake --build build/host --target build_languages --parallel "$(nproc)"
@@ -47,6 +49,7 @@ jobs:
             -DCMAKE_COMPILE_WARNING_AS_ERROR=ON \
             -DUSE_MINIUPNPC=OFF \
             -DUSE_NATPMP=OFF \
+            -DUSE_VNET=OFF \
             -DUSE_ARGTABLE=OFF \
             -DUSE_CONFUSE=OFF \
             -DUSE_ZIP=OFF \

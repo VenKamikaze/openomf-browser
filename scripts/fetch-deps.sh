@@ -21,19 +21,23 @@
 #   JOBS       parallel jobs (default: the number of CPUs)
 #
 # Sources are git clones of the pinned tags (checked against the pinned
-# commits), never GitHub archive downloads. Each library is rebuilt only
-# when its pin or its recipe below changes, so a second run only checks.
+# commits), never GitHub archive downloads. A library is rebuilt when its
+# pin changes (its clone is replaced), when RECIPE_REV changes (all of them),
+# when emcc's version changes, and libpng and SDL2_mixer also when zlib or
+# SDL 2 change; otherwise a second run only checks.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEPS_DIR="${DEPS_DIR:-$root/build-deps}"
+mkdir -p "$DEPS_DIR"
+DEPS_DIR="$(cd "$DEPS_DIR" && pwd)"
 SRC_DIR="$DEPS_DIR/src"
 OBJ_DIR="$DEPS_DIR/wasm-build"
 PREFIX="$DEPS_DIR/wasm-prefix"
 JOBS="${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}"
 
 case "${1:-}" in
-	-h|--help) sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d;s/^# \{0,1\}//'; exit 0 ;;
+	-h|--help) sed -n '4,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d;s/^# \{0,1\}//'; exit 0 ;;
 	clean) rm -rf "$SRC_DIR" "$OBJ_DIR" "$PREFIX"; echo "fetch-deps.sh: removed the sources, builds and prefix"; exit 0 ;;
 	"") ;;
 	*) echo "fetch-deps.sh: unknown option $1 (see --help)" >&2; exit 2 ;;
@@ -60,22 +64,26 @@ PINS=(
 	"libconfuse https://github.com/libconfuse/libconfuse.git v3.4           45b0d08f83190ed20511cfd612e195e6e2d17377"
 )
 
-# Bump when a recipe below changes, to rebuild that library.
-RECIPE_REV=2
+# Bump when a recipe below changes: every library is rebuilt.
+RECIPE_REV=3
 
-CFLAGS_DEPS="-O2"
+CFLAGS_DEPS=(-O2 -DNDEBUG)
 
 mkdir -p "$SRC_DIR" "$OBJ_DIR" "$PREFIX/.stamps"
 
-# fetch NAME URL TAG COMMIT: a shallow clone of TAG, which must be COMMIT
+# fetch NAME URL TAG COMMIT: a shallow clone of TAG, which must be COMMIT.
+# A clone of another pin of the same repository is replaced.
 fetch()
 {
 	local name="$1" url="$2" tag="$3" commit="$4" dir="$SRC_DIR/$1"
 	if [ -d "$dir/.git" ] && [ "$(git -C "$dir" rev-parse HEAD)" = "$commit" ]; then
 		return 0
 	fi
-	if [ -e "$dir" ]; then
-		log "$dir is not a checkout of $name $tag; remove it (scripts/fetch-deps.sh clean)"
+	if [ -d "$dir/.git" ] && [ "$(git -C "$dir" remote get-url origin 2>/dev/null)" = "$url" ]; then
+		log "$name: replacing the clone of another version"
+		rm -rf "$dir"
+	elif [ -e "$dir" ]; then
+		log "$dir is not a clone of $url; remove it (scripts/fetch-deps.sh clean)"
 		exit 1
 	fi
 	log "cloning $name $tag"
@@ -108,7 +116,7 @@ cmake_dep()
 	rm -rf "${OBJ_DIR:?}/$name"
 	emcmake cmake -S "$SRC_DIR/$name" -B "$OBJ_DIR/$name" \
 		-DCMAKE_BUILD_TYPE=Release \
-		-DCMAKE_C_FLAGS_RELEASE="$CFLAGS_DEPS" \
+		-DCMAKE_C_FLAGS_RELEASE="${CFLAGS_DEPS[*]}" \
 		-DCMAKE_INSTALL_PREFIX="$PREFIX" \
 		-DCMAKE_PREFIX_PATH="$PREFIX" \
 		-DCMAKE_FIND_ROOT_PATH="$PREFIX" \
@@ -146,7 +154,7 @@ build_SDL2_mixer()
 	local src="$SRC_DIR/SDL2_mixer" obj="$OBJ_DIR/SDL2_mixer" f
 	rm -rf "$obj"; mkdir -p "$obj"
 	for f in "$src"/src/*.c "$src"/src/codecs/*.c; do
-		emcc $CFLAGS_DEPS -sUSE_SDL=2 -I"$src/include" -I"$src/src" -I"$src/src/codecs" \
+		emcc "${CFLAGS_DEPS[@]}" -sUSE_SDL=2 -I"$src/include" -I"$src/src" -I"$src/src/codecs" \
 			-c "$f" -o "$obj/$(basename "$f" .c).o" 2>>"$obj/build.log" ||
 			{ tail -n 30 "$obj/build.log"; log "SDL2_mixer: compiling $f failed"; exit 1; }
 	done
@@ -179,8 +187,8 @@ build_libconfuse()
 		-DHAVE_FMEMOPEN -DHAVE_REALLOCARRAY -DHAVE_STRCASECMP -DHAVE_STRDUP
 		-DHAVE_STRNDUP -DHAVE_SETENV -DHAVE_UNSETENV
 	)
-	if ! { emcc $CFLAGS_DEPS "${defs[@]}" -I"$src" -c "$obj/confuse.c" -o "$obj/confuse.o" 2>"$obj/build.log" &&
-		emcc $CFLAGS_DEPS "${defs[@]}" -I"$src" -c "$obj/lexer.c" -o "$obj/lexer.o" 2>>"$obj/build.log"; }; then
+	if ! { emcc "${CFLAGS_DEPS[@]}" "${defs[@]}" -I"$src" -c "$obj/confuse.c" -o "$obj/confuse.o" 2>"$obj/build.log" &&
+		emcc "${CFLAGS_DEPS[@]}" "${defs[@]}" -I"$src" -c "$obj/lexer.c" -o "$obj/lexer.o" 2>>"$obj/build.log"; }; then
 		tail -n 30 "$obj/build.log"; log "libconfuse: build failed"; exit 1
 	fi
 	rm -f "$PREFIX/lib/libconfuse.a"
@@ -189,14 +197,21 @@ build_libconfuse()
 	cp "$src/confuse.h" "$PREFIX/include/"
 }
 
+# The SDL 2 checkout Emscripten's sdl2 port is built from (env.sh)
+sdl2_version=unknown
+if [ -n "${EMCC_LOCAL_PORTS:-}" ]; then
+	sdl2_version="$(git -C "${EMCC_LOCAL_PORTS#sdl2=}" describe --tags --exact-match 2>/dev/null || echo unknown)"
+fi
+
 for pin in "${PINS[@]}"; do
 	# shellcheck disable=SC2086
 	set -- $pin
 	name="$1" url="$2" tag="$3" commit="$4"
 	[ "$name" = libconfuse ] && CONFUSE_TAG="$tag"
 	what="$tag $commit"
-	# libpng links zlib in: a new zlib rebuilds it
+	# libpng is built against zlib, SDL2_mixer against SDL 2: a new one rebuilds it
 	[ "$name" = libpng ] && what="$what zlib=$(cat "$PREFIX/.stamps/zlib")"
+	[ "$name" = SDL2_mixer ] && what="$what sdl2=$sdl2_version"
 	fetch "$name" "$url" "$tag" "$commit"
 	if built "$name" "$what"; then
 		log "$name $tag is built"
