@@ -61,6 +61,20 @@ typedef struct {
     int num_fields;
 } struct_to_field;
 
+#ifdef __EMSCRIPTEN__
+// In the browser the page owns the window: the canvas follows the page layout,
+// and the page toggles fullscreen, which the browser allows only from a click
+// or key press. Start windowed at a 4:3 size.
+#define DEFAULT_SCREEN_W 960
+#define DEFAULT_SCREEN_H 720
+#define DEFAULT_FS_MODE 0
+#else
+// 0x0 picks the desktop size; fullscreen mode 1 is borderless.
+#define DEFAULT_SCREEN_W 0
+#define DEFAULT_SCREEN_H 0
+#define DEFAULT_FS_MODE 1
+#endif
+
 // clang-format off
 static const field f_language[] = {
     F_STRING(settings_language, language, "ENGLISH.DAT"),
@@ -69,12 +83,12 @@ static const field f_language[] = {
 const field f_video[] = {
     F_FIXEDSTRING(settings_video, renderer, ""),
     F_INT(settings_video, display, 0),
-    F_INT(settings_video, screen_w, 0),
-    F_INT(settings_video, screen_h, 0),
+    F_INT(settings_video, screen_w, DEFAULT_SCREEN_W),
+    F_INT(settings_video, screen_h, DEFAULT_SCREEN_H),
     F_INT(settings_video, framerate_limit, 0),
     F_BOOL(settings_video, vsync, 0),
     F_INT(settings_video, aspect, 0),
-    F_INT(settings_video, fs_mode, 1),
+    F_INT(settings_video, fs_mode, DEFAULT_FS_MODE),
     F_INT(settings_video, refresh_rate, 0),
     F_INT(settings_video, scaling, 0),
     F_INT(settings_video, scaling_mode, 0),

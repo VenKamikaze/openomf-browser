@@ -1,0 +1,153 @@
+/* SPDX-License-Identifier: MIT */
+/* The look of the page around OpenOMF: dark steel and arena red. The full design pass is
+   doc/browser-port/PLAN.md, C6 (D13). */
+
+:root {
+  --steel-0: #0d0f12;
+  --steel-1: #171b21;
+  --steel-2: #252b34;
+  --steel-3: #3a4350;
+  --text: #d7dce3;
+  --muted: #8d97a5;
+  --red: #c8241d;
+  --red-hot: #ff4a3d;
+  --focus: #ffcf4a;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  background: radial-gradient(ellipse at top, var(--steel-2), var(--steel-0) 70%) fixed;
+  color: var(--text);
+  font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+body {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0 16px;
+}
+
+.mast {
+  width: 100%;
+  max-width: 1280px;
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  padding: 12px 0 8px;
+  border-bottom: 2px solid var(--red);
+  margin-bottom: 12px;
+}
+.mast h1 {
+  margin: 0;
+  font-size: 1.6rem;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: var(--red-hot);
+  text-shadow: 0 0 12px rgba(255, 74, 61, .35);
+}
+.mast .tag { margin: 0; color: var(--muted); }
+
+/* The picture keeps the game's 4:3 shape and fills what the window allows. SDL follows the canvas's CSS size. */
+#stage {
+  position: relative;
+  width: min(100%, calc((100vh - 150px) * 4 / 3));
+  min-width: 320px;
+  aspect-ratio: 4 / 3;
+  flex-shrink: 0;
+  background: #000;
+  border: 1px solid var(--steel-3);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, .6);
+}
+#stage:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  border: 0;
+}
+/* Out of the flow, so that the canvas's own size (which SDL sets from this one) never feeds back into the stage's. */
+#canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+  image-rendering: pixelated;
+}
+#stage:not(.running) #canvas { visibility: hidden; }
+
+#overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+#overlay[hidden] { display: none; }
+
+.plate {
+  max-width: 34rem;
+  padding: 20px 24px;
+  background: linear-gradient(180deg, var(--steel-2), var(--steel-1));
+  border: 1px solid var(--steel-3);
+  border-top: 3px solid var(--red);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .5);
+  text-align: center;
+}
+.plate p { margin: .4em 0; white-space: pre-line; }
+#status.error { color: var(--red-hot); }
+#note { color: var(--muted); font-size: .9rem; }
+
+progress {
+  width: 100%;
+  height: 10px;
+  accent-color: var(--red);
+}
+
+button {
+  font: inherit;
+  margin: 8px 4px 0;
+  padding: 8px 18px;
+  color: var(--text);
+  background: var(--steel-3);
+  border: 1px solid #56606e;
+  border-radius: 3px;
+  cursor: pointer;
+}
+button:hover { background: #4a5462; }
+button.primary {
+  background: var(--red);
+  border-color: var(--red-hot);
+  color: #fff;
+  font-weight: 600;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+button.primary:hover { background: #dd2f27; }
+button:focus-visible, a:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+#belowrow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(100%, calc((100vh - 150px) * 4 / 3));
+  min-height: 40px;
+}
+#belowrow #fullscreen { margin: 4px 0 0 auto; }
+#help { margin: 4px 0 0; color: var(--muted); font-size: .9rem; }
+#help[hidden], #fullscreen[hidden] { display: none; }
+
+#testinfo { color: var(--muted); font: 12px monospace; }
+
+footer {
+  margin-top: auto;
+  padding: 12px 0;
+  color: var(--muted);
+  font-size: .85rem;
+}
+a { color: #ff7a70; }

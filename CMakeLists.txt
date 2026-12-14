@@ -546,17 +546,27 @@ foreach(TARGET ${TOOL_TARGET_NAMES})
     endif()
 endforeach()
 
-# The browser build: openomf.{html,js,wasm,data}. The page that replaces
-# Emscripten's default shell, and the runtime settings it needs, come with
-# doc/browser-port/PLAN.md C2.
+# The browser build: the site in build-web/site, that is the page (web/) and
+# openomf.{js,wasm,data} next to it (doc/browser-port/PLAN.md, C2). The page
+# loads openomf.js, prepares the files and starts the game from a click
+# (createOpenOMF(Module), then Module.callMain).
 if(EMSCRIPTEN)
-    set_target_properties(openomf PROPERTIES SUFFIX ".html")
+    set(OMF_SITE_DIR "${CMAKE_BINARY_DIR}/site")
+    set_target_properties(openomf PROPERTIES
+        SUFFIX ".js"
+        RUNTIME_OUTPUT_DIRECTORY "${OMF_SITE_DIR}"
+    )
     target_link_options(openomf PRIVATE
         -sMIN_WEBGL_VERSION=2
         -sMAX_WEBGL_VERSION=2
         -sALLOW_MEMORY_GROWTH=1
         -sSTACK_SIZE=1MB
         -sENVIRONMENT=web
+        -sMODULARIZE=1
+        -sEXPORT_NAME=createOpenOMF
+        -sINVOKE_RUN=0
+        -sEXIT_RUNTIME=1
+        -sEXPORTED_RUNTIME_METHODS=FS,ENV,IDBFS,callMain
         -lidbfs.js
         # Packaged files (D7): the engine's own resources at /omf/resources
         # (the language files are added by BuildLanguages.cmake, the game
@@ -572,6 +582,21 @@ if(EMSCRIPTEN)
         "${CMAKE_SOURCE_DIR}/resources/openomf.bk"
         "${CMAKE_SOURCE_DIR}/resources/gamecontrollerdb/gamecontrollerdb.txt"
     )
+
+    # The page, copied next to the game. A deployed site edits its own copy
+    # of config.js, not this one, which every build overwrites.
+    set(OMF_PAGE_FILES index.html page.css config.js data.js page.js)
+    set(OMF_PAGE_OUTPUTS "")
+    foreach(page_file ${OMF_PAGE_FILES})
+        add_custom_command(
+            OUTPUT "${OMF_SITE_DIR}/${page_file}"
+            COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_SOURCE_DIR}/web/${page_file}" "${OMF_SITE_DIR}/${page_file}"
+            DEPENDS "${CMAKE_SOURCE_DIR}/web/${page_file}"
+            COMMENT "Copying web/${page_file}"
+        )
+        list(APPEND OMF_PAGE_OUTPUTS "${OMF_SITE_DIR}/${page_file}")
+    endforeach()
+    add_custom_target(openomf_page ALL DEPENDS ${OMF_PAGE_OUTPUTS})
 endif()
 
 # Testing stuff

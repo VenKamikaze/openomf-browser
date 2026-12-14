@@ -5,7 +5,7 @@
 
 typedef struct render_target render_target;
 
-render_target *render_target_create(GLuint tex_unit, int w, int h, GLint internal_format, GLenum format,
+render_target *render_target_create(GLuint tex_unit, int w, int h, GLint internal_format, GLenum format, GLenum type,
                                     GLenum filtering);
 void render_target_activate(const render_target *target);
 void render_target_deactivate(void);

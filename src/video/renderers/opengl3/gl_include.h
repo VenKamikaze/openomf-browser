@@ -8,15 +8,8 @@
 
 #include <GLES3/gl3.h>
 
-// Stopgaps that only let the browser build compile and link; the WebGL 2
-// renderer work replaces each use (doc/browser-port/PLAN.md, D4 and C3).
-
-// 16-bit normalized formats are not in OpenGL ES 3.0 (EXT_texture_norm16).
-#ifndef GL_RGBA16
-#define GL_RGBA16 0x805B
-#endif
-
-// Not in OpenGL ES 3.0; Emscripten maps it to WEBGL_multi_draw.
+// Not in OpenGL ES 3.0; Emscripten maps it to WEBGL_multi_draw. Only call it
+// where that extension is enabled (see object_array.c).
 void glMultiDrawArrays(GLenum mode, const GLint *first, const GLsizei *count, GLsizei drawcount);
 
 #else

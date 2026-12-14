@@ -14,10 +14,16 @@
 #include "utils/msgbox.h"
 #include "utils/random.h"
 
+#include <assert.h>
 #include <enet/enet.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 #if defined(USE_ARGTABLE)
 #include <argtable3.h>
@@ -29,16 +35,84 @@ static const char *git_sha1_hash = "";
 static const char *git_sha1_hash = SHA1_HASH;
 #endif
 
+// How far main() got, for main_close(): each stage includes the ones before it.
+typedef enum main_stage
+{
+    STAGE_ARGS,     // arguments parsed
+    STAGE_LOG,      // log open
+    STAGE_SETTINGS, // settings loaded
+    STAGE_TIME,     // timers
+    STAGE_JOYSTICK, // joysticks
+    STAGE_ENET,     // enet
+    STAGE_ENGINE,   // engine initialized
+} main_stage;
+
+// What main() frees on its way out. File-level, because the browser build
+// finishes after main() has returned (main_browser_done).
+static char *ip = NULL;
+static char *lobbyaddr = NULL;
+static char *oldlobbyaddr = NULL;
+static char *trace_file = NULL;
+static engine_init_flags init_flags;
+#if defined(USE_ARGTABLE)
+static void *argtable[18];
+#endif
+
+static void main_close(main_stage stage) {
+    if(stage >= STAGE_ENGINE) {
+        engine_close();
+    }
+    if(stage >= STAGE_ENET) {
+        enet_deinitialize();
+    }
+    if(stage >= STAGE_JOYSTICK) {
+        joystick_close();
+    }
+    if(stage >= STAGE_TIME) {
+        time_close();
+    }
+    if(stage >= STAGE_SETTINGS) {
+        if(oldlobbyaddr) {
+            // we probably don't want to save this override
+            settings_get()->net.net_lobby_address = oldlobbyaddr;
+        }
+        settings_save();
+        settings_free();
+    }
+    if(stage >= STAGE_LOG) {
+        log_info("Exit.");
+        log_close();
+    }
+    omf_free(init_flags.rec_files);
+    if(init_flags.rec_file_descriptions) {
+        for(unsigned i = 0; i < init_flags.playback; i++) {
+            str_free(&init_flags.rec_file_descriptions[i]);
+        }
+        omf_free(init_flags.rec_file_descriptions);
+    }
+    omf_free(ip);
+    omf_free(lobbyaddr);
+    omf_free(trace_file);
+#if defined(USE_ARGTABLE)
+    arg_freetable(argtable, N_ELEMENTS(argtable));
+#endif
+}
+
+#ifdef __EMSCRIPTEN__
+// The game has ended in the browser: close everything as main() does natively,
+// then exit, which the page sees (Module.onExit, web/page.js).
+static void main_browser_done(void) {
+    main_close(STAGE_ENGINE);
+    exit(0);
+}
+#endif
+
 int main(int argc, char *argv[]) {
     // Set up initial state for misc things
-    char *ip = NULL;
-    char *lobbyaddr = NULL;
-    char *oldlobbyaddr = NULL;
-    char *trace_file = NULL;
     int retval = 1;
+    main_stage stage = STAGE_ARGS;
     unsigned short connect_port = 0;
     unsigned short listen_port = 0;
-    engine_init_flags init_flags;
 
     memset(&init_flags, 0, sizeof(init_flags));
     init_flags.speed = -1;
@@ -67,9 +141,11 @@ int main(int argc, char *argv[]) {
                                               "Comma-separated log channels to enable "
                                               "(ai,rec)");
     struct arg_end *end = arg_end(30);
-    void *argtable[] = {
+    void *const args[] = {
         help, vers, listen,           lobby, lobbyarg, connect, force_audio_backend, force_renderer, trace,
         port, play, play_description, rec,   warp,     speed,   log_level,           trace_channels, end};
+    static_assert(sizeof(args) == sizeof(argtable), "argtable has room for every argument");
+    memcpy(argtable, args, sizeof(argtable));
     const char *progname = "openomf";
 
     // Make sure everything got allocated
@@ -88,13 +164,13 @@ int main(int argc, char *argv[]) {
         arg_print_syntax(stderr, argtable, "\n");
         fprintf(stderr, "\nArguments:\n");
         arg_print_glossary(stderr, argtable, "%-25s %s\n");
-        goto exit_0;
+        goto close;
     }
     if(vers->count > 0) {
         printf("OpenOMF v%s\n", get_version_string());
         printf("Source available at https://github.com/omf2097/ under MIT License\n");
         printf("(C) 2097 Tuomas Virtanen, Andrew Thompson, Hunter and others\n");
-        goto exit_0;
+        goto close;
     }
 
     // Handle errors
@@ -102,7 +178,7 @@ int main(int argc, char *argv[]) {
         arg_print_errors(stderr, end, progname);
         fprintf(stderr, "Try '%s --help' for more information.\n", progname);
         retval = 1;
-        goto exit_0;
+        goto close;
     }
 
     if(lobbyarg->count > 0) {
@@ -125,7 +201,7 @@ int main(int argc, char *argv[]) {
     } else if(play->count > 0) {
         if(play_description->count > 0 && play->count != play_description->count) {
             fprintf(stderr, "Mismatched number of --play and --play-description options provided!");
-            goto exit_0;
+            goto close;
         }
         init_flags.playback = play->count;
         init_flags.rec_files = omf_calloc(play->count, sizeof(path));
@@ -174,6 +250,7 @@ int main(int argc, char *argv[]) {
 
     // Init log
     log_init();
+    stage = STAGE_LOG;
 #if defined(USE_COLORS)
     log_set_colors(true);
 #else
@@ -184,6 +261,10 @@ int main(int argc, char *argv[]) {
     log_set_level(LOG_DEBUG);
 #else
     log_set_level(LOG_INFO); // In release mode, drop debugs.
+#if defined(__EMSCRIPTEN__)
+    // In the browser the console is where the log can be read (web/page.js).
+    log_add_stderr(LOG_INFO, false);
+#endif
 #endif
 
 #if defined(USE_ARGTABLE)
@@ -191,7 +272,7 @@ int main(int argc, char *argv[]) {
         if(!is_log_level(log_level->sval[0])) {
             fprintf(stderr, "Invalid loging level value %s\n", log_level->sval[0]);
             retval = 1;
-            goto exit_0;
+            goto close;
         }
         log_set_level(log_level_text_to_enum(log_level->sval[0], LOG_INFO));
     }
@@ -203,7 +284,7 @@ int main(int argc, char *argv[]) {
     // Load file paths
     if(!resource_path_init()) {
         retval = 1;
-        goto exit_0;
+        goto close;
     }
     resource_path_create_dirs();
 
@@ -226,9 +307,10 @@ int main(int argc, char *argv[]) {
         err_msgbox("Failed to initialize settings file");
         log_error("Failed to initialize settings file");
         retval = 1;
-        goto exit_1;
+        goto close;
     }
     settings_load();
+    stage = STAGE_SETTINGS;
 
     // Network game override stuff
     if(ip) {
@@ -260,63 +342,43 @@ int main(int argc, char *argv[]) {
 
     if(!time_init()) {
         retval = 1;
-        goto exit_2;
+        goto close;
     }
+    stage = STAGE_TIME;
 
     if(!joystick_init()) {
         retval = 1;
-        goto exit_3;
+        goto close;
     }
+    stage = STAGE_JOYSTICK;
 
     // Init enet
     if(enet_initialize() != 0) {
         err_msgbox("Failed to initialize enet");
         retval = 1;
-        goto exit_4;
+        goto close;
     }
+    stage = STAGE_ENET;
 
     // Initialize engine
     if(engine_init(&init_flags)) {
         err_msgbox("Failed to initialize game engine: %s", log_last_error());
         retval = 1;
-        goto exit_5;
+        goto close;
     }
+    stage = STAGE_ENGINE;
 
     // Run
+#ifdef __EMSCRIPTEN__
+    // Does not return: the frames run from the browser's event loop, and
+    // main_browser_done() closes everything when the game ends.
+    engine_run_browser(&init_flags, main_browser_done);
+#else
     engine_run(&init_flags);
+#endif
     retval = 0;
 
-    // Close everything
-    engine_close();
-exit_5:
-    enet_deinitialize();
-exit_4:
-    joystick_close();
-exit_3:
-    time_close();
-exit_2:
-    if(oldlobbyaddr) {
-        // we probably don't want to save this override
-        settings_get()->net.net_lobby_address = oldlobbyaddr;
-    }
-    settings_save();
-    settings_free();
-exit_1:
-    log_info("Exit.");
-    log_close();
-exit_0:
-    omf_free(init_flags.rec_files);
-    if(init_flags.rec_file_descriptions) {
-        for(unsigned i = 0; i < init_flags.playback; i++) {
-            str_free(&init_flags.rec_file_descriptions[i]);
-        }
-        omf_free(init_flags.rec_file_descriptions);
-    }
-    omf_free(ip);
-    omf_free(lobbyaddr);
-    omf_free(trace_file);
-#if defined(USE_ARGTABLE)
-    arg_freetable(argtable, N_ELEMENTS(argtable));
-#endif
+close:
+    main_close(stage);
     return retval;
 }

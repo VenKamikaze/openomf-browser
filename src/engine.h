@@ -22,6 +22,11 @@ typedef struct engine_init_flags {
 
 int engine_init(const engine_init_flags *init_flags); // Init window, audiodevice, etc.
 void engine_run(const engine_init_flags *init_flags); // Run game
-void engine_close(void);                              // Kill window, audiodev
+#ifdef __EMSCRIPTEN__
+// Runs the game from the browser's event loop, one frame per animation frame.
+// It does not return; done() is called once the game has ended.
+void engine_run_browser(const engine_init_flags *init_flags, void (*done)(void));
+#endif
+void engine_close(void); // Kill window, audiodev
 
 #endif // ENGINE_H

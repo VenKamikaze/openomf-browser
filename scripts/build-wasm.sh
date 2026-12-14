@@ -1,19 +1,24 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 #
-# Builds the browser version of OpenOMF into build-web/:
+# Builds the browser version of OpenOMF into build-web/site/, the folder a web
+# server serves (scripts/serve-wasm.sh does it locally):
 #
-#   openomf.{html,js,wasm}   the game (with Emscripten's default page until
-#                            the port's own page comes, PLAN.md C2)
+#   index.html, page.js,     the page, copied from web/ (a deployed site edits
+#   page.css, data.js,       its own config.js, not this one)
+#   config.js
+#   openomf.{js,wasm}        the game
 #   openomf.data             packaged files: resources/ (openomf.bk,
 #                            gamecontrollerdb.txt, the language files) at
 #                            /omf/resources and shaders/ at /omf/shaders
+#   openomf-assets.zip       the game data, unchanged (scripts/fetch-assets.sh)
 #
 #   scripts/build-wasm.sh [extra CMake configure arguments]
 #   scripts/build-wasm.sh clean        # remove the build directory
 #
 # Run scripts/setup-emsdk.sh once before; this script runs
-# scripts/fetch-deps.sh, which only checks once the libraries are built.
+# scripts/fetch-deps.sh, which only checks once the libraries are built, and
+# scripts/fetch-assets.sh, which downloads the game data once.
 # Environment:
 #   DEPS_DIR    as for setup-emsdk.sh (default: <repo>/build-deps)
 #   BUILD_DIR   build directory (default: <repo>/build-web)
@@ -73,5 +78,6 @@ emcmake cmake -S "$root" -B "$BUILD_DIR" \
 	-DENABLE_MODMANAGER=OFF \
 	"$@"
 cmake --build "$BUILD_DIR" -j "$JOBS"
+DEPS_DIR="$DEPS_DIR" "$root/scripts/fetch-assets.sh" "$BUILD_DIR/site"
 
-echo "build-wasm.sh: built $BUILD_DIR/openomf.{html,js,wasm,data}"
+echo "build-wasm.sh: built $BUILD_DIR/site (scripts/serve-wasm.sh serves it)"

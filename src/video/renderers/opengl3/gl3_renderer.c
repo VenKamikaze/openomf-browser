@@ -15,6 +15,16 @@
 #include "video/renderers/renderer.h"
 #include "video/vga_state.h"
 
+// The paletted framebuffer: see palette.frag for what its channels hold. WebGL 2
+// cannot render to 16-bit normalized formats, so the browser build uses half
+// floats (EXT_color_buffer_float), which hold every value written there closely
+// enough for the shaders' rounding to recover it.
+#ifdef __EMSCRIPTEN__
+#define PALETTED_FORMAT GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT
+#else
+#define PALETTED_FORMAT GL_RGBA16, GL_RGBA, GL_UNSIGNED_BYTE
+#endif
+
 #define TEX_UNIT_ATLAS 0
 #define TEX_UNIT_FBO 1
 #define TEX_UNIT_FBO2 2
@@ -52,11 +62,17 @@ typedef struct gl3_context {
 } gl3_context;
 
 static renderer_availability get_availability(void) {
+#ifdef __EMSCRIPTEN__
+    // A probe would make a second WebGL context on the page's only canvas. A
+    // browser without WebGL 2 fails at create_window, with a clear error.
+    return RENDERER_HEALTHY;
+#else
     if(has_gl_available(3, 3)) {
         return RENDERER_HEALTHY;
     } else {
         return RENDERER_UNAVAILABLE;
     }
+#endif
 }
 
 static const char *get_description(void) {
@@ -158,8 +174,8 @@ static bool setup_context(void *userdata, const video_mode *mode) {
     ctx->atlas = atlas_create(TEX_UNIT_ATLAS, 2048, 2048);
     ctx->objects = object_array_create(2048.0f, 2048.0f);
     ctx->palette = gl_palette_create(TEX_UNIT_PALETTE);
-    ctx->paletted_target = render_target_create(TEX_UNIT_FBO, fb_w, fb_h, GL_RGBA16, GL_RGBA, GL_NEAREST);
-    ctx->rgba_target = render_target_create(TEX_UNIT_FBO2, fb_w, fb_h, GL_RGBA8, GL_RGBA, GL_NEAREST);
+    ctx->paletted_target = render_target_create(TEX_UNIT_FBO, fb_w, fb_h, PALETTED_FORMAT, GL_NEAREST);
+    ctx->rgba_target = render_target_create(TEX_UNIT_FBO2, fb_w, fb_h, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_NEAREST);
     ctx->remaps = remaps_create(TEX_UNIT_REMAPS);
 
     vga_state_mark_dirty();
@@ -230,8 +246,9 @@ static bool reset_context_with(void *userdata, const video_mode *mode) {
     if(fb_scale_changed) {
         render_target_free(&ctx->paletted_target);
         render_target_free(&ctx->rgba_target);
-        ctx->paletted_target = render_target_create(TEX_UNIT_FBO, fb_w, fb_h, GL_RGBA16, GL_RGBA, GL_NEAREST);
-        ctx->rgba_target = render_target_create(TEX_UNIT_FBO2, fb_w, fb_h, GL_RGBA8, GL_RGBA, GL_NEAREST);
+        ctx->paletted_target = render_target_create(TEX_UNIT_FBO, fb_w, fb_h, PALETTED_FORMAT, GL_NEAREST);
+        ctx->rgba_target =
+            render_target_create(TEX_UNIT_FBO2, fb_w, fb_h, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, GL_NEAREST);
     }
 
     // Reload scaling shader if scaling mode changed
@@ -337,8 +354,18 @@ static inline void video_set_blend_mode(gl3_context *ctx, object_array_blend_mod
 static void capture_screenshot(const void *userdata) {
     const gl3_context *ctx = userdata;
     const irect r = irect_create(0, 0, ctx->viewport_w, ctx->viewport_h);
-    unsigned char *buffer = omf_malloc(r.w * r.h * 3);
+    unsigned char *buffer = omf_malloc(r.w * r.h * 4);
+#ifdef __EMSCRIPTEN__
+    // WebGL 2 only promises RGBA reads from the canvas; pack them down to RGB.
+    glReadPixels(r.x, r.y, r.w, r.h, GL_RGBA, GL_UNSIGNED_BYTE, buffer);
+    for(int i = 0; i < r.w * r.h; i++) {
+        buffer[i * 3 + 0] = buffer[i * 4 + 0];
+        buffer[i * 3 + 1] = buffer[i * 4 + 1];
+        buffer[i * 3 + 2] = buffer[i * 4 + 2];
+    }
+#else
     glReadPixels(r.x, r.y, r.w, r.h, GL_RGB, GL_UNSIGNED_BYTE, buffer);
+#endif
     ctx->screenshot_cb(&r, buffer, true); // TODO: should preferably happen in a thread.
     omf_free(buffer);
 }
@@ -467,7 +494,9 @@ static void render_finish(void *userdata) {
     // so hat our main loop doesn't eat up all cpu :)
     SDL_GL_SwapWindow(ctx->window);
 
-    // Limit framerate if requested.
+    // Limit framerate if requested. In the browser, requestAnimationFrame paces
+    // the frames and blocking here would stall the page.
+#ifndef __EMSCRIPTEN__
     if(ctx->frame_ticks != 0) {
         const uint64_t frame_time = SDL_GetPerformanceCounter() - ctx->last_tick;
         if(frame_time < ctx->frame_ticks) {
@@ -477,6 +506,7 @@ static void render_finish(void *userdata) {
         }
         ctx->last_tick = SDL_GetPerformanceCounter();
     }
+#endif
 }
 
 static void render_area_prepare(void *userdata, const irect *area) {
@@ -500,8 +530,19 @@ static void render_area_finish(void *userdata, surface *dst) {
     const int scale = ctx->mode.fb_scale;
     const irect r = irect_create(x0 * scale, y0 * scale, (x1 - x0) * scale, (y1 - y0) * scale);
     uint16_t *buffer = omf_calloc(r.w * r.h, sizeof(uint16_t));
+#ifdef __EMSCRIPTEN__
+    // WebGL 2 reads a float target only as RGBA floats; R holds index / 1023.
+    float *pixels = omf_calloc(r.w * r.h * 4, sizeof(float));
+    glReadPixels(r.x, r.y, r.w, r.h, GL_RGBA, GL_FLOAT, pixels);
+    for(int i = 0; i < r.w * r.h; i++) {
+        buffer[i] = (uint16_t)clamp((int)(pixels[i * 4] * 1023.0f + 0.5f), 0, 1023);
+    }
+    omf_free(pixels);
+    surface_create_from_flip_scale(dst, r.w, r.h, buffer, 1.0f);
+#else
     glReadPixels(r.x, r.y, r.w, r.h, GL_RED, GL_UNSIGNED_SHORT, buffer);
     surface_create_from_flip_scale(dst, r.w, r.h, buffer, 1023.0f / 65535.0f);
+#endif
     omf_free(buffer);
 }
 

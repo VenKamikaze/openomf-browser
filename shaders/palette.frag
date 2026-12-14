@@ -48,6 +48,9 @@ float noise(in vec2 v) {
 //   G: (remap_offset + remap_rounds * 19 [+ index]) / 255.0 -- decoded by rgba.frag
 //   B: translucent sprite palette index + 1 (0 = none) / 1023.0
 //   A: additive index (index * 60) / 1023.0
+//
+// A normalized target clamps each channel to [0, 1] on write and a float target
+// (the browser build's GL_RGBA16F) does not, so main() clamps explicitly.
 vec4 handle(int index) {
     if (SPRITE_TRANSLUCENT) {
         // In arenas, only indexes < 0x80 are brightness ramps (16 colors per ramp)
@@ -91,7 +94,7 @@ void main() {
             discard;
         }
 
-        color = handle(coverage);
+        color = clamp(handle(coverage), 0.0, 1.0);
         return;
     }
 
@@ -115,5 +118,5 @@ void main() {
         index = int(remap.r);
     }
 
-    color = handle(index);
+    color = clamp(handle(index), 0.0, 1.0);
 }

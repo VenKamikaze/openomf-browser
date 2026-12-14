@@ -1,7 +1,12 @@
 #include "video/renderers/opengl3/gl_include.h"
 #include <assert.h>
 #include <stdalign.h>
+#include <stdbool.h>
 #include <stdlib.h>
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten/html5.h>
+#endif
 
 #include "utils/allocator.h"
 #include "utils/log.h"
@@ -40,6 +45,9 @@ typedef struct object_array {
     GLint fans_starts[MAX_FANS];
     GLsizei fans_sizes[MAX_FANS];
     object_array_blend_mode modes[MAX_FANS];
+#ifdef __EMSCRIPTEN__
+    bool multi_draw; // WEBGL_multi_draw is enabled on this context
+#endif
 } object_array;
 
 #define ATTRIB(index, stride, step, size, type, normalize)                                                             \
@@ -78,6 +86,12 @@ object_array *object_array_create(GLfloat src_w, GLfloat src_h) {
     array->vbo_id = vbo_create(VBO_SIZE);
     array->vao_id = vao_create();
     setup_vao_layout();
+#ifdef __EMSCRIPTEN__
+    array->multi_draw = emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(), "WEBGL_multi_draw");
+    if(!array->multi_draw) {
+        log_info("WEBGL_multi_draw is not available; drawing one object at a time.");
+    }
+#endif
     return array;
 }
 
@@ -131,6 +145,14 @@ bool object_array_get_batch(const object_array *array, object_array_batch *state
 
 void object_array_draw(const object_array *array, object_array_batch *state) {
     int count = state->end - state->start;
+#ifdef __EMSCRIPTEN__
+    if(!array->multi_draw) {
+        for(int i = state->start; i < state->end; i++) {
+            glDrawArrays(GL_TRIANGLE_FAN, array->fans_starts[i], array->fans_sizes[i]);
+        }
+        return;
+    }
+#endif
     glMultiDrawArrays(GL_TRIANGLE_FAN, array->fans_starts + state->start, array->fans_sizes + state->start, count);
 }
 
