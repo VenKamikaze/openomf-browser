@@ -1,7 +1,7 @@
 #ifndef TEXTURE_H
 #define TEXTURE_H
 
-#include <epoxy/gl.h>
+#include "video/renderers/opengl3/gl_include.h"
 
 GLuint texture_create(GLuint tex_unit, GLsizei w, GLsizei h, GLint internal_format, GLenum format, GLenum type,
                       GLenum filtering);

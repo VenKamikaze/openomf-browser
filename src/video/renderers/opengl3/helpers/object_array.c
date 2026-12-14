@@ -1,5 +1,5 @@
+#include "video/renderers/opengl3/gl_include.h"
 #include <assert.h>
-#include <epoxy/gl.h>
 #include <stdalign.h>
 #include <stdlib.h>
 

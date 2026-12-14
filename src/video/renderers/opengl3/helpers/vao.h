@@ -1,7 +1,7 @@
 #ifndef VAO_H
 #define VAO_H
 
-#include <epoxy/gl.h>
+#include "video/renderers/opengl3/gl_include.h"
 
 GLuint vao_create(void);
 void vao_use(GLuint id);

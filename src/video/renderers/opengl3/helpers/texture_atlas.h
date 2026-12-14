@@ -1,8 +1,8 @@
 #ifndef TEXTURE_ATLAS_H
 #define TEXTURE_ATLAS_H
 
+#include "video/renderers/opengl3/gl_include.h"
 #include "video/surface.h"
-#include <epoxy/gl.h>
 #include <stdint.h>
 
 typedef struct texture_atlas texture_atlas;

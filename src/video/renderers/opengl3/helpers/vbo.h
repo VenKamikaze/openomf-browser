@@ -1,7 +1,7 @@
 #ifndef VBO_H
 #define VBO_H
 
-#include <epoxy/gl.h>
+#include "video/renderers/opengl3/gl_include.h"
 
 GLuint vbo_create(GLsizeiptr size);
 void *vbo_map(GLuint id, GLsizei size);

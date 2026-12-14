@@ -2,6 +2,18 @@
 # this file locates all third party dependencies, and creates easy to use
 # targets like `openomf::argtable` for the openomf build scripts to link to.
 
+# The browser build finds nothing: EmscriptenDependencies.cmake defines the
+# same targets from Emscripten's ports and scripts/fetch-deps.sh's libraries.
+if(EMSCRIPTEN)
+    include("${PROJECT_SOURCE_DIR}/cmake-scripts/EmscriptenDependencies.cmake")
+endif()
+if(USE_VNET)
+    include("${PROJECT_SOURCE_DIR}/cmake-scripts/VendoredNet.cmake")
+endif()
+if(EMSCRIPTEN)
+    return()
+endif()
+
 # set module path only temporarily, to discourage find_package being used outside of this script
 set(ORIGINAL_CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH})
 set(CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/cmake-scripts)
@@ -49,15 +61,17 @@ if(USE_ZIP)
     target_include_directories(openomf::zip INTERFACE "${CMAKE_SOURCE_DIR}/src/vendored/zip")
 endif()
 
-# enet
-add_library(openomf::enet INTERFACE IMPORTED)
-if(VCPKG_TOOLCHAIN)
-    find_package(unofficial-enet CONFIG REQUIRED)
-    target_link_libraries(openomf::enet INTERFACE unofficial::enet::enet)
-else()
-    find_package(enet REQUIRED)
-    target_link_libraries(openomf::enet INTERFACE ${ENET_LIBRARY})
-    target_include_directories(openomf::enet INTERFACE ${ENET_INCLUDE_DIR})
+# enet (with USE_VNET, VendoredNet.cmake defines it)
+if(NOT USE_VNET)
+    add_library(openomf::enet INTERFACE IMPORTED)
+    if(VCPKG_TOOLCHAIN)
+        find_package(unofficial-enet CONFIG REQUIRED)
+        target_link_libraries(openomf::enet INTERFACE unofficial::enet::enet)
+    else()
+        find_package(enet REQUIRED)
+        target_link_libraries(openomf::enet INTERFACE ${ENET_LIBRARY})
+        target_include_directories(openomf::enet INTERFACE ${ENET_INCLUDE_DIR})
+    endif()
 endif()
 
 if(USE_CONFUSE)

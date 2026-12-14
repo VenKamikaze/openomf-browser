@@ -19,6 +19,7 @@ OPTION(USE_NATPMP "Use natpmp for port forwarding" ON)
 OPTION(USE_ARGTABLE "Use argtable for parsing commandline arguments" ON)
 OPTION(USE_CONFUSE "Use confuse for config file persistence" ON)
 OPTION(USE_ZIP "Use zip (required for mods)" ON)
+OPTION(USE_VNET "Use ENet and vnet from the ext/ submodules (required for the browser build)" ON)
 
 if(MIN_LIB_BUILD)
     message(STATUS "Building with minimal deps (for CI check)")
@@ -62,6 +63,18 @@ if(ENABLE_MODMANAGER AND NOT USE_ZIP)
 endif()
 
 project(OpenOMF C)
+
+# The browser build (scripts/build-wasm.sh, doc/browser-port/PLAN.md D1).
+if(EMSCRIPTEN)
+    foreach(OPT USE_MINIUPNPC USE_NATPMP USE_OPUSFILE USE_TOOLS USE_TESTS ENABLE_MODMANAGER)
+        if(${OPT})
+            message(FATAL_ERROR "The browser build needs -D${OPT}=OFF (scripts/build-wasm.sh sets it)")
+        endif()
+    endforeach()
+    if(NOT USE_VNET)
+        message(FATAL_ERROR "The browser build needs -DUSE_VNET=ON: ENet can only reach the network through vnet there")
+    endif()
+endif()
 
 # Build capabilities are configured by the caller (e.g. a CI toolchain job).
 # Defaults preserve the existing desktop configuration.
@@ -282,7 +295,9 @@ omf_target_precompile_headers(openomf_core PUBLIC
     "<enet/enet.h>"
 )
 if(OMF_USE_OPENGL_RENDERER)
-    omf_target_precompile_headers(openomf_core PUBLIC "<epoxy/gl.h>")
+    omf_target_precompile_headers(openomf_core PUBLIC
+        "${CMAKE_SOURCE_DIR}/src/video/renderers/opengl3/gl_include.h"
+    )
 endif()
 # Match all variants of GCC and Clang.
 if(CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "GNU")
@@ -336,6 +351,10 @@ endif()
 
 if(USE_CONFUSE)
     target_link_libraries(openomf_core PUBLIC openomf::confuse)
+endif()
+
+if(USE_VNET)
+    target_link_libraries(openomf_core PUBLIC openomf::vnet)
 endif()
 
 list(APPEND CORELIBS openomf_core)
@@ -407,6 +426,10 @@ set(TOOL_TARGET_NAMES)
 if(BUILD_LANGUAGES OR USE_TOOLS)
     add_executable(languagetool tools/languagetool/main.c)
     list(APPEND TOOL_TARGET_NAMES languagetool)
+    if(EMSCRIPTEN)
+        # Run at build time under node (BuildLanguages.cmake), with the host's files.
+        target_link_options(languagetool PRIVATE -sENVIRONMENT=node -sNODERAWFS=1 -sEXIT_RUNTIME=1)
+    endif()
 endif()
 if (USE_TOOLS)
     add_executable(bktool tools/bktool/main.c
@@ -522,6 +545,33 @@ foreach(TARGET ${TOOL_TARGET_NAMES})
         target_link_libraries(${TARGET} PRIVATE openomf::epoxy)
     endif()
 endforeach()
+
+# The browser build: openomf.{html,js,wasm,data}. The page that replaces
+# Emscripten's default shell, and the runtime settings it needs, come with
+# doc/browser-port/PLAN.md C2.
+if(EMSCRIPTEN)
+    set_target_properties(openomf PROPERTIES SUFFIX ".html")
+    target_link_options(openomf PRIVATE
+        -sMIN_WEBGL_VERSION=2
+        -sMAX_WEBGL_VERSION=2
+        -sALLOW_MEMORY_GROWTH=1
+        -sSTACK_SIZE=1MB
+        -sENVIRONMENT=web
+        -lidbfs.js
+        # Packaged files (D7): the engine's own resources and the language
+        # files at /omf/resources (the game data joins them at run time),
+        # the shaders at /omf/shaders.
+        "SHELL:--preload-file ${CMAKE_BINARY_DIR}/resources@/omf/resources"
+        "SHELL:--preload-file ${CMAKE_SOURCE_DIR}/shaders@/omf/shaders"
+    )
+    # Relink when a packaged file changes.
+    file(GLOB OMF_PACKAGED_SHADERS CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/shaders/*" "${CMAKE_SOURCE_DIR}/shaders/*/*")
+    set_property(TARGET openomf APPEND PROPERTY LINK_DEPENDS
+        ${OMF_PACKAGED_SHADERS}
+        "${CMAKE_SOURCE_DIR}/resources/openomf.bk"
+        "${CMAKE_SOURCE_DIR}/resources/gamecontrollerdb/gamecontrollerdb.txt"
+    )
+endif()
 
 # Testing stuff
 if(CUNIT_FOUND)

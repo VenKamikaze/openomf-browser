@@ -1,8 +1,8 @@
 #ifndef GL_PALETTE_H
 #define GL_PALETTE_H
 
+#include "video/renderers/opengl3/gl_include.h"
 #include "video/vga_palette.h"
-#include <epoxy/gl.h>
 
 typedef struct gl_palette gl_palette;
 

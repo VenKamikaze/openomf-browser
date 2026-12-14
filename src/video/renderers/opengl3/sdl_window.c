@@ -2,7 +2,7 @@
 #include "game/utils/version.h"
 #include "utils/log.h"
 
-#include <epoxy/gl.h>
+#include "video/renderers/opengl3/gl_include.h"
 #include <stdio.h>
 
 bool create_gl_context(SDL_GLContext **context, SDL_Window *window) {

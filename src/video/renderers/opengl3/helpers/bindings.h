@@ -1,7 +1,7 @@
 #ifndef BINDINGS_H
 #define BINDINGS_H
 
-#include "epoxy/gl.h"
+#include "video/renderers/opengl3/gl_include.h"
 
 void binding_active_tex(GLuint id);
 

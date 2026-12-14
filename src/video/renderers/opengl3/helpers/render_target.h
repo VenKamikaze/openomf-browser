@@ -1,7 +1,7 @@
 #ifndef RENDER_TARGET_H
 #define RENDER_TARGET_H
 
-#include "epoxy/gl.h"
+#include "video/renderers/opengl3/gl_include.h"
 
 typedef struct render_target render_target;
 
