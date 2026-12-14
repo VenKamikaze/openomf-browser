@@ -1,13 +1,13 @@
 # Browser port and vnet networking: work plan
 
-Status: **revision 2 (14 Dec 2026), nothing implemented yet.** Revision 2 records the user's answers to revision 1's open questions (section 0, items 4-7). This file is the hand-off for the chunks below. Each chunk is meant to be finished, reviewed and fixed in one session, the way the Yamagi Quake II and Doom Legacy browser ports were done.
+Status: **revision 2 (14 Dec 2026); C1 done (see its implementation notes), C2-C7 not started.** Revision 2 records the user's answers to revision 1's open questions (section 0, items 4-7). This file is the hand-off for the chunks below. Each chunk is meant to be finished, reviewed and fixed in one session, the way the Yamagi Quake II and Doom Legacy browser ports were done.
 
 **Repos and pins**
 
 | What | Where / pin |
 |---|---|
 | OpenOMF fork | this repo. Port work on `claude/nifty-albattani-f166j0`, based on upstream `master` at `740e7f7` (merge of omf2097/openomf#1560) |
-| Upstream-able fixes | branch `claude/upstream-portability-fixes`, off `master`, 4 commits (section 7). C1 merges it into the port branch. |
+| Upstream-able fixes | branch `claude/upstream-portability-fixes`, off `master`, 4 commits (section 7). Merged into the port branch in C1. |
 | vnet | git submodule `ext/vnet` of `https://github.com/VenKamikaze/vnet.git` at tag `v0.5.0` (commit `8572c74`). No vnet changes are needed for this plan (D9). |
 | ENet | git submodule `ext/enet` of `https://github.com/lsalzman/enet.git` at tag `v1.3.18` (commit `2662c0de09e36f2a2030ccc2c528a3e4c9e8138a`), the release vcpkg and the distributions ship. MIT. |
 | Emscripten | **7.0.5**, installed by emsdk at commit `5ae2b4675db7bf3f066f9b2c74f6e45837e2c0dd` (10 Dec 2026). Upstream recommends 7.0.5 over 7.0.2-7.0.4, which ship a Binaryen warning or a wrong `version.h`. Checked in this session (section 5): the full game compiles and links, and vnet's own browser test suite passes (164 checks over WebSocket and WebTransport). |
@@ -242,6 +242,14 @@ Status: **revision 2 (14 Dec 2026), nothing implemented yet.** Revision 2 record
   - The language files are in the output.
   - `cmake -S . -B build && cmake --build build && build/openomf_test_main` passes natively, with `USE_VNET=OFF` and with `ON`.
   - No `-sFULL_ES3` and no GitHub archive downloads anywhere (grep the scripts).
+- **Implementation notes (done 14 Dec 2026):**
+  - **Layout:** `scripts/setup-emsdk.sh`, `scripts/fetch-deps.sh`, `scripts/build-wasm.sh` (each has `--help`); `cmake-scripts/EmscriptenDependencies.cmake` (the `openomf::` targets without `find_package`), `cmake-scripts/VendoredNet.cmake` (`USE_VNET`); `src/video/renderers/opengl3/gl_include.h`. Build outputs go to `build-deps/` and `build-web/` (git-ignored).
+  - **Output:** `build-web/openomf.{html,js,wasm,data}`, about 1.6 MB of wasm at `-O2`. Emscripten's default page for now (C2 brings the port's page). `openomf.data` holds `resources/` (`openomf.bk`, `gamecontrollerdb.txt`, the four language files) at `/omf/resources` and `shaders/` at `/omf/shaders` (D7).
+  - **Languages:** the node-emulator route works. `BuildLanguages.cmake` now has one `add_custom_command` per output file (rebuilt only when its text or `languagetool` changes) instead of a target that ran every build; otherwise every browser build would relink to repackage them. It also fixes upstream's `"{LNG2}"` byproduct typo. Native and node-built language files are byte-identical.
+  - **Dependencies:** SDL2_mixer and libconfuse are compiled directly with `emcc` (SDL2_mixer's CMake wants an SDL2 package the port doesn't install; libconfuse's autotools need gettext's `autopoint`). libconfuse's lexer needs **flex** on the host. libconfuse declares `cfg_yylex_destroy` as `void` while flex defines it as `int`; wasm-ld turns that call into a trap, so `fetch-deps.sh` compiles a copy of `confuse.c` with the declaration fixed (an upstream libconfuse bug, worth reporting there). Each library has a stamp (pin, recipe revision, `emcc` version); a second run only checks.
+  - **Renderer stopgaps until C3** (in `gl_include.h`): the `GL_RGBA16` constant and a `glMultiDrawArrays` prototype. Buffer mapping is done properly already: in the browser `vbo.c` keeps a CPU copy and uploads it with `glBufferSubData` on unmap, which is D4's design, so no `-sFULL_ES3`.
+  - **`USE_VNET`:** ENet is built from `ext/enet` by OpenOMF's CMake (with ENet's own configure checks), not with `add_subdirectory`, so C4 can swap `unix.c`/`win32.c` for `enet_vnet.c`. vnet is `add_subdirectory(ext/vnet EXCLUDE_FROM_ALL)` with its tests, examples, relay and install rules off, and linked into `openomf_core` (unused until C4, so the linker drops it). The browser configure refuses `USE_VNET=OFF` and the options in D1's flag list.
+  - **Console:** stdin polling compiled out under Emscripten (D7).
 
 ### C2. Runtime bring-up: main loop, platform, page skeleton, single player (advanced)
 
@@ -396,7 +404,7 @@ Each commit was verified with a native Debug build (GCC, `-Werror`) and `openomf
 | `shaders: Keep the GLSL valid for GLSL ES 3.00 as well` | the `gl_FragCoord` redeclaration, non-constant global initializers, implicit int→float conversions and uniform initializers, rewritten in forms valid in both dialects | every shader passes `glslangValidator` as GLSL 330 and as ESSL 300; start-screen rendering with and without the CRT scaler is pixel-identical to `master` under Mesa llvmpipe |
 
 **Candidates for later, for the user to decide on:**
-- `BuildLanguages.cmake`: name the `languagetool` target in `COMMAND` (instead of `$<TARGET_FILE:...>`) so cross builds run it through `CMAKE_CROSSCOMPILING_EMULATOR` (C1 will know whether that is enough).
+- `BuildLanguages.cmake` as C1 changed it: per-file rules that name the `languagetool` target (so cross builds run it through `CMAKE_CROSSCOMPILING_EMULATOR`), and the `"{LNG2}"` byproduct typo. It works for the browser build (C1).
 - The non-blocking disconnect (D3).
 - The libm determinism issues in D12: report them as issues, not patches.
 
