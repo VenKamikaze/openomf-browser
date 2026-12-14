@@ -1,0 +1,405 @@
+# Browser port and vnet networking: work plan
+
+Status: **revision 1 (14 Dec 2026), nothing implemented yet.** This file is the hand-off for the chunks below. Each chunk is meant to be finished, reviewed and fixed in one session, the way the Yamagi Quake II and Doom Legacy browser ports were done.
+
+**Repos and pins**
+
+| What | Where / pin |
+|---|---|
+| OpenOMF fork | this repo. Port work on `claude/nifty-albattani-f166j0`, based on upstream `master` at `740e7f7` (merge of omf2097/openomf#1560) |
+| Upstream-able fixes | branch `claude/upstream-portability-fixes`, off `master`, 4 commits (section 7). C1 merges it into the port branch. |
+| vnet | git submodule `ext/vnet` of `https://github.com/VenKamikaze/vnet.git` at tag `v0.5.0` (commit `8572c74`). No vnet changes are needed for this plan (D9). |
+| ENet | git submodule `ext/enet` of `https://github.com/lsalzman/enet.git` at tag `v1.3.18` (commit `2662c0de09e36f2a2030ccc2c528a3e4c9e8138a`), the release vcpkg and the distributions ship. MIT. |
+| Emscripten | **7.0.5**, installed by emsdk at commit `5ae2b4675db7bf3f066f9b2c74f6e45837e2c0dd` (10 Dec 2026). Upstream recommends 7.0.5 over 7.0.2-7.0.4, which ship a Binaryen warning or a wrong `version.h`. Checked in this session (section 5): the full game compiles and links, and vnet's own browser test suite passes (164 checks over WebSocket and WebTransport). |
+| SDL2 | Emscripten's `sdl2` port (2.32.10), fed from a git clone of tag `release-2.32.10` through `EMCC_LOCAL_PORTS` (section 5 explains why). |
+| SDL2_mixer | tag `release-2.8.0` (the version Emscripten's port uses), built from source without codecs: OpenOMF only uses the mixer (D6). |
+| libxmp | tag `libxmp-4.7.4` (OpenOMF needs 4.5 or later; vcpkg has 4.6.0). |
+| libpng / zlib | `v1.6.59` / `v1.3.2`, built from git (Emscripten's ports download GitHub archives, see section 5). |
+| libconfuse | tag `v3.4`, so settings persist (D7). |
+| Game data | `https://www.omf2097.com/pub/files/omf/openomf-assets.zip`: 5 984 420 bytes, SHA-256 `de472c786adf9e618bf4b71a5f2cb85bb0b090f27da2b3008f305453a8dea67d`. Freeware (`BUILD.md` "Data Files"). Upstream already redistributes these files inside its AppImage (`.github/actions/build_appimage/action.yaml:24-29`). The server rejects curl's default User-Agent; upstream CI sends a browser one. |
+| Reference ports | `YQ:` = `VenKamikaze/yquake2-browser` (Emscripten 6.0.13, SDL3, vnet 0.5.0, GPL-2.0). `DL:` = `VenKamikaze/doomlegacy-browser`, branch `claudeai` (GPL-2.0). Read-only. See D11 for what may be reused. |
+
+---
+
+## 0. Decisions from the user (14 Dec 2026)
+
+1. **No lobby in the first release: room codes only.**
+   - "Start server" creates a vnet room and shows its code; "Connect to server" takes a code.
+   - The community lobby (`lobby.openomf.org`) stays native-only for now.
+   - A relay gateway that would let browser players into it is written up as a proposal in vnet: `doco/proposal-udp-gateway.md`. It is not part of this plan (D10).
+2. **Small, clear fixes go on their own branch off `master`,** so they can be offered upstream. Four are there already (section 7). Chunks that find more add them to that branch first, then merge it into the port branch.
+3. **Use Emscripten 7.0.5,** not 6.x (checked; section 5).
+
+---
+
+## 1. Architecture
+
+```
+ browser tab                                        native (CMake build)
+ ┌────────────────────────────────────────┐        ┌───────────────────────────┐
+ │ web/: index.html, page.js, config.js,   │        │ openomf                   │
+ │   data.js (asset cache), net UI         │        │  ENet (ext/enet)          │
+ │ openomf.wasm                            │        │   └ enet_vnet.c ─┐        │
+ │   engine, game, rollback netcode        │        │      vnet        │        │
+ │   GLES3/WebGL2 renderer (opengl3)       │        │      ├ UDP (direct IP, as │
+ │   SDL2 port: video, input, audio        │        │      │  today; and lobby) │
+ │   SDL2_mixer (no codecs) + libxmp       │        │      └ RELAY_UDP (rooms)  │
+ │   ENet (ext/enet) over vnet             │        └──────────────┬────────────┘
+ │     enet_vnet.c (replaces unix.c)       │                       │ UDP
+ │   vnet RELAY_AUTO (WebTransport → WS)   │  wss:// (+ WT)  ┌─────┴───────┐
+ │ MEMFS /omf/resources ← IndexedDB cache  │ ───────────────▶│ vnet relay  │
+ │ IDBFS /persist (config, saves, recs)    │                 │ (Go, rooms) │
+ └────────────────────────────────────────┘                 └─────────────┘
+```
+
+- **One wasm, statically linked.** There are no side modules and no `dlopen`; OpenOMF has none.
+- **Networking stays ENet.**
+  - ENet's operating-system layer (`unix.c` and `win32.c`, 23 functions) is replaced by `enet_vnet.c`, which runs every ENet socket on vnet (D2).
+  - The game's ENet code (`net_controller.c`, `menu_listen.c`, `menu_connect.c`, `spec_controller.c`, `lobby.c`) stays almost as it is.
+- **Rooms instead of addresses.** The host is `10.0.0.1` in its room; the joiner connects ENet to `10.0.0.1:<port>`. Native builds keep direct IP play and the lobby (over vnet's UDP backend) and gain rooms when a relay is configured, so native and browser players can meet in a room.
+- **The page around the game** (`web/`) holds the relay configuration, the asset download and cache, host and join (room panel, invite link), and plain-words failures. It follows `YQ:web/` conventions, but the code is written fresh (D11).
+
+---
+
+## 2. Key decisions
+
+**D1. Build: CMake only, with an `if(EMSCRIPTEN)` branch.**
+- Upstream builds with CMake and vcpkg; the browser build is `emcmake cmake` with a branch in `cmake-scripts/Dependencies.cmake`:
+  - INTERFACE targets carrying `--use-port=sdl2` for `openomf::SDL2`.
+  - Locally built static libraries from `$DEPS_DIR/wasm-prefix` for SDL2_mixer, libxmp, libpng, zlib and libconfuse.
+  - `openomf::enet` points at the vendored ENet with `enet_vnet.c`.
+  - No epoxy: `<epoxy/gl.h>` is replaced by a small `src/video/renderers/opengl3/gl_include.h` that includes `<epoxy/gl.h>` natively and `<GLES3/gl3.h>` under Emscripten; the helpers include it.
+- `scripts/setup-emsdk.sh` installs the toolchain (emsdk at the pinned commit, Emscripten 7.0.5, CMake 3.31 or later from PyPI if the system's is older), as `YQ:scripts/setup-emsdk.sh` does. `scripts/fetch-deps.sh` clones the pinned dependency tags (git, never archives) and builds them with `emcmake`. `scripts/build-wasm.sh` wraps all of it.
+- **Language files** (`ENGLISH.DAT2`, `GERMAN.DAT2`, `DANISH.LNG(2)`) are built by `languagetool` at build time.
+  - Preferred: under `emcmake`, CMake runs cross-built target executables through `CMAKE_CROSSCOMPILING_EMULATOR` (node, set by `emcmake`) **when the command names the target**. So `cmake-scripts/BuildLanguages.cmake` changes from `"$<TARGET_FILE:languagetool>"` to `languagetool`, and `languagetool` links with `-sNODERAWFS=1`. This needs no native dependencies.
+  - Fallback: the PSP recipe (`.github/workflows/psp.yml:29-37`), a host configure with null backends and `--target build_languages`.
+  - C1 picks one. The target-name change looks upstream-able too (section 7).
+- Flags: `USE_MINIUPNPC=OFF USE_NATPMP=OFF USE_OPUSFILE=OFF USE_TOOLS=OFF USE_TESTS=OFF ENABLE_MODMANAGER=OFF` (D7), `USE_LIBPNG=ON` (built from source), `OMF_VIDEO_RENDERERS=opengl3`, `OMF_AUDIO_BACKENDS=sdl`. Keep `USE_PCH`; the precompiled headers must resolve (`<enet/enet.h>` from the submodule, no epoxy).
+- Link starting point: `-sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1MB -sENVIRONMENT=web -lidbfs.js -sEXPORTED_RUNTIME_METHODS=...`. Do **not** add `-sFULL_ES3`: C3 removes the calls that needed it in the spike (D4).
+- **Native:** the same CMake. A new option `USE_VNET` (default ON) builds `ext/vnet` and the vendored ENet with `enet_vnet.c`. With `USE_VNET=OFF` the build is exactly upstream's (system or vcpkg ENet). With `USE_VNET=ON` but no submodules checked out, configure stops with `git submodule update --init`.
+
+**D2. ENet runs on vnet everywhere, through a replacement of ENet's operating-system layer.**
+- **The interface:** ENet keeps all its socket and time calls in `unix.c`/`win32.c` (`enet_initialize`, `enet_time_get/set`, `enet_address_set_host(_ip)`, `enet_address_get_host(_ip)`, `enet_socket_create/bind/get_address/set_option/get_option/send/receive/wait/destroy/...`, `enet_socketset_select`). `ext/enet-vnet/enet_vnet.c` implements the same functions on vnet, and the build compiles it **instead of** `unix.c` and `win32.c`. No ENet source file is edited.
+- **The context:** ENet has no context parameter, so the shim has one module-level `vnet *` that OpenOMF sets before `enet_host_create` (`omf_net_use(vnet *)` in a new `src/game/utils/net_vnet.c`).
+  - A native direct-IP or lobby game uses `VNET_BACKEND_UDP`.
+  - A room uses `VNET_BACKEND_RELAY_UDP` (native) or `VNET_BACKEND_RELAY_AUTO` (browser).
+  - Tests use `VNET_BACKEND_LOOPBACK`. This is the main gain: two OpenOMF ENet hosts in one process with simulated delay and loss (section 4).
+- **Mapping:**
+  - An ENet socket is a vnet socket handle.
+  - `ENetAddress.host` (IPv4, network order) is the vnet address's four bytes; the port is unchanged. vnet's `10.0.0.N` fits as is.
+  - `enet_socket_send` gathers ENet's buffers into one datagram of at most 1100 bytes.
+  - `enet_socket_receive` calls `vnet_poll` once per `enet_host_service` and then `vnet_recvfrom` until `VNET_EAGAIN`.
+  - `enet_socket_wait` with a timeout is `vnet_wait` natively; in the browser it only polls (D5).
+  - Options (`REUSEADDR`, `BROADCAST`, buffer sizes) are accepted and ignored; `NONBLOCK` is always true.
+  - `enet_address_set_host` resolves through `vnet_resolve`, so `room-host:PORT` and `10.0.0.N` work.
+- **MTU:** ENet's default MTU is 1392 bytes; vnet's datagrams are at most 1100.
+  - After every `enet_host_create`, OpenOMF sets `host->mtu = 1100`. The `connect` and `verify_connect` handshakes then settle on `min(local, remote)` (`protocol.c:380-392`, `:983-992`), so a peer never sends more, even to an unmodified native peer.
+  - ENet fragments larger reliable packets itself, so **no fragmentation shim is needed** (unlike `YQ:net_frag.c`).
+  - `enet_vnet.c` still refuses anything over 1100 bytes and logs it.
+- **Why not keep the OS layer for direct play?** A single code path is simpler, it puts the loopback backend under the netcode, and vnet's UDP backend already handles IPv4 and IPv6 sockets on Linux, macOS and Windows.
+  - The risk is a native behaviour change (socket buffer sizes, `SO_REUSEADDR`). C4 compares native direct play before and after.
+  - If that turns out badly, the fallback is a dispatch inside `enet_vnet.c` (OS sockets for direct play, vnet for rooms), which is more code.
+
+**D3. Main loop: `emscripten_set_main_loop_arg`, no ASYNCIFY.**
+- `engine_run()` (`src/engine.c:176-425`) becomes `engine_frame(engine_ctx *)` plus a native `while` loop around it. The loop's locals (`gs`, `dynamic_wait`, `static_wait`, `frame_start`, `mouse_visible_ticks`, `debugger_proceed`, the startup countdown at `engine.c:191-201`) move into the struct.
+- The accumulators (`STATIC_TICKS = 10` ms, dynamic ticks from `game_state_ms_per_dyntick()`, the `TICK_EXPIRY_MS = 100` cap, at most `MAX_TICKS_PER_FRAME = 10`) stay; requestAnimationFrame drives them.
+- The `time_sleep_ms` calls (`engine.c:391`, `:416`) and the GL3 frame limiter (`gl3_renderer.c:470-479`) are skipped under Emscripten; `SDL_Delay` would busy-wait there.
+- **Exit:** "quit" ends the main loop, runs `engine_close()` and `settings_save()` (now after `engine_run` in `main.c:290-303`), syncs IDBFS, and tells the page (`Module.omfExited`).
+- **The blocking disconnect wait.** `net_controller.c:697-712` waits up to 3 s in `enet_host_service(host, &event, 3000)` for the peer to acknowledge. In a browser nothing can arrive during that wait. Change it to `enet_peer_disconnect_later` followed by a non-blocking flush, and let the host live on for a few frames (or `enet_peer_disconnect_now`). The same change is fine natively.
+- The same `engine_frame` is what a hidden-tab pass calls (D5), so C2 builds it that way from the start.
+
+**D4. Renderer: the existing OpenGL 3 renderer on WebGL2.** A software renderer is not needed. The renderer is about 1600 lines; the changes:
+- **Context:** request ES 3.0 (`SDL_GL_CONTEXT_PROFILE_ES`, 3.0) under Emscripten (`sdl_window.c:173-176`), and skip the probe window in `get_availability` (`gl3_renderer.c:54-60`, `sdl_window.c:50-82`).
+- **Shaders:** upstream's shaders become valid ESSL 3.00 with the fixes on the upstream branch (section 7). `load_shader` (`src/video/renderers/opengl3/helpers/shaders.c:60-86`) replaces the first line with `#version 300 es` and default `highp` precisions under Emscripten.
+- **Paletted framebuffer:** it is `GL_RGBA16` (16-bit normalized), which WebGL2 cannot render to (`gl3_renderer.c:161`, `:233`). Use `GL_RGBA16F` with `EXT_color_buffer_float`. That is widely available and keeps `GL_MAX` blending; half floats encode `index/1023` exactly enough. Pass the matching type in `render_target_create` (`render_target.c:18`).
+- **Read-backs:** `glReadPixels(GL_RED, GL_UNSIGNED_SHORT)` for HAR screencaps (`gl3_renderer.c:503`) and `GL_RGB` for screenshots (`:341`) become RGBA reads of the right type.
+- **`glMultiDrawArrays`** (`object_array.c:134`) is not in WebGL2. Emscripten maps it to `WEBGL_multi_draw` only if the extension exists, so replace it with an index buffer of triangle pairs and one `glDrawElements` per batch.
+- **Buffer mapping:** `glMapBufferRange`, `glFlushMappedBufferRange` and `glUnmapBuffer` (`vbo.c:12-22`) needed `-sFULL_ES3` in the spike. Use `glBufferSubData` from a CPU array instead.
+- **Vsync:** swap interval -1 (`sdl_window.c:251`) does nothing on the web; requestAnimationFrame paces frames.
+- **Screenshots** (F1) write PNGs into MEMFS; the page offers them as downloads (C6).
+
+**D5. Hidden and slow tabs: a match keeps running while its tab is hidden.**
+- **Why it matters:** a fight is two equal peers with rollback netcode. When one tab is hidden, the browser stops requestAnimationFrame and throttles timers to about 1 Hz.
+  - That tab's clock stops; the other side predicts its inputs and keeps going.
+  - ENet's timeouts, which OpenOMF sets as low as about 1 s in places (`enet_peer_timeout(peer, 4, 1000, 1000)`, `lobby.c:846`, `:1525`), then fire.
+  - The design follows `YQ:` D10 and `DL:doco/browser/04b-hidden-slow-tabs.md`.
+- **The mechanism:**
+  - `vnet_config.wake` posts a message through a `MessageChannel` (not throttled).
+  - While the page is hidden and a network game is running, that message runs one `engine_frame` pass without drawing (coalesced, at most one pass every few ms). The opponent sends every tick, so there are plenty of wakes.
+  - A 250 ms timer keeps vnet's and ENet's deadlines moving when nothing arrives.
+- **Hidden passes:** they run the static and dynamic ticks and `enet_host_service`, skip `video_render_*` and mute audio.
+  - The HAR screencap read-back (`har.c:979`, `:1967`; `arena.c:249-252`) happens inside a dynamic tick. It needs a rendered frame, so skip it in hidden passes; it only feeds the post-fight screen.
+  - Check, as `DL` did, that nothing sent over the network depends on a drawn frame.
+- **The 100 ms tick-expiry cap** (`engine.c:353-354`) stays. After a long freeze, ticks that are lost are lost; the rollback netcode and its frame-advantage control (`net_controller.c:823-833`) absorb that.
+- **A frozen tab:**
+  - A short freeze recovers.
+  - A long one ends with ENet's timeout and OpenOMF's normal "disconnected" handling, and the page says so in plain words.
+  - Single player pauses while hidden, as now.
+
+**D6. Audio.**
+- **Mixer:** SDL_mixer is used only as a mixer (`Mix_OpenAudioDevice`, hand-built `Mix_Chunk`s, music through `Mix_HookMusic`, `src/audio/backends/sdl/sdl_backend.c`), so SDL2_mixer is built with no codec support.
+- **Music:** PSM music is libxmp (`src/audio/music_sources/psm_source.c`). Opus (remix soundtracks, only from mods) is off, which the upstream fix makes possible (section 7).
+- **Unlocking audio:** the audio context is resumed on the first key press or click. The page shows "click to start" if SDL2's port doesn't handle it already; check, don't assume.
+- **Threads:** none. Single-threaded build; SDL's audio callback runs on the main thread.
+
+**D7. Files and persistence.**
+- **Resource files:**
+  - Mounted at `/omf/resources` (MEMFS), filled before `main` by the page from its cache (D8).
+  - `resources/openomf.bk`, `gamecontrollerdb.txt` and the language files are packaged with the build (`--preload-file`), as is `shaders/` at `/omf/shaders`.
+  - The page sets `ENV.OPENOMF_RESOURCE_PATH=/omf` (`resource_paths.c:41` reads it).
+- **Config and state:**
+  - These live on IDBFS at `/persist/config` and `/persist/state` (`OPENOMF_CONFIG_PATH`, `OPENOMF_STATE_PATH`): `openomf.conf`, `SCORES.DAT`, `save/*.CHR`, `rec/`, `screenshot/`, `openomf.log`.
+  - Loaded before `main`. Synced after `settings_save` (`main.c:302`, `mainmenu.c:32`, `arena.c:1684`, `sgmanager.c:93`), `sg_save` (`mechlab.c:179`, `:360`, `arena.c:379`), `scores_write` (`scoreboard.c:126`) and rec saves (`engine.c:171`, `arena.c:1656`), and on `visibilitychange`→hidden and `pagehide`.
+  - One exported C hook (`omf_persist_changed()`) tells the page; the page owns the sync queue.
+- **libconfuse is built** (otherwise `config.c:225-248` never loads or saves settings). The modmanager stays off in the first release (it needs zip, confuse and opusfile, and mods are a separate feature).
+- **Browser defaults** (`settings.c:69-84`): windowed (not `fs_mode=1`), the canvas size, vsync off. Fullscreen only from a user gesture, through the page's button or F11 (SDL defers it to a gesture).
+- **Console:** `console.c:234-237` sets stdin non-blocking and `console_tick` reads it every tick (`:331-344`). Under Emscripten, reading stdin calls `window.prompt()`, so stdin polling is compiled out there.
+
+**D8. Game data: served by the site, cached in the browser.**
+- **Unpacking:** `scripts/fetch-assets.sh` downloads the pinned zip (the pins table at the top, browser User-Agent, SHA-256 check) and unpacks `OMF2097/*` into the build output as `assets/` (61 files with the language files).
+- **Delivery:** the page downloads them same-origin and keeps them in IndexedDB, keyed by the zip's SHA-256. It never fetches omf2097.com at runtime (no CORS, and the server checks the User-Agent).
+- **No upload path:** the data is freeware and small (6 MB), and upstream ships it in its AppImage.
+- **Licence text:** the zip carries no licence file. `doc/browser-port/data-hosting.md` records the source, the freeware status and upstream's own redistribution, and the deploy guide repeats it. **Open question for the user:** whether that is enough, or whether to get the omf2097.com maintainers' explicit OK before a public deployment.
+
+**D9. Rooms, relay configuration and the menus. No vnet changes.**
+- **Settings:** new `settings_network` fields, empty by default **in the code**: `net_relay` (WebSocket URL), `net_relay_udp` (native `host:port`), `net_relay_wt`, `net_relay_certhash`. The page sets them only from `web/config.js`, which ships with no relay. Natively the player sets `net_relay_udp` in `openomf.conf` or on the command line (`--relay`).
+- **Host ("Start server"):**
+  - With a relay configured, it creates a room. The host listens on `10.0.0.1:2097` and the menu shows "Room code K7M2QX" instead of the IP and port text (`menu_listen.c:205-215`).
+  - Natively without a relay it behaves as today, and also offers "Host a room" when a relay is set.
+  - The page gets the code through `Module.omfNetRoom(code)` for its room panel and invite link (`?room=K7M2QX`).
+- **Join ("Connect to server"):**
+  - The address field accepts a room code (six symbols from vnet's alphabet, any case) or `room:CODE`; the port field is hidden for a code.
+  - The joiner creates a vnet context that joins the room and, once READY, calls `enet_host_connect` to `10.0.0.1:2097`.
+  - `--connect room:CODE` on the command line does the same.
+- **Connection order:** vnet connects asynchronously. The menu shows "Connecting to relay…" until READY, then the existing ENet connect flow continues (`menu_connect.c:124-` and `menu_listen.c:39-`). Both already poll `enet_host_service(host, &event, 0)` every tick.
+- **Failures:**
+  - `VNET_ENOROOM`, `VNET_EROOMFULL` and `VNET_ELIMIT` end the attempt with a plain message.
+  - `VNET_ETIMEDOUT` and `VNET_ECLOSED` show "lost connection to the relay" and return to the menu.
+  - A failed host room is not retried automatically.
+- **Polling:** `vnet_poll` runs once per `enet_host_service` (inside `enet_vnet.c`), plus once per `engine_frame` when no ENet host exists but a context is connecting.
+- **Room size:** a fight is two players, and the relay's default cap of 8 members is fine. Spectators over a room are not in this plan (`spec_controller.c` follows the lobby).
+- **Lobby:** compiled in (natively, over vnet's UDP backend), hidden from the menu in the browser build.
+
+**D10. No lobby in the browser (the user's decision).**
+- The main menu's network submenu hides "Lobby" under Emscripten.
+- The relay gateway that would bring the lobby to browsers is the vnet proposal `doco/proposal-udp-gateway.md`. If it is ever built, the browser lobby becomes:
+  - a room with `gateway = "omf-lobby"`;
+  - `net_lobby_address = room-gateway`;
+  - the lobby's existing relay fallback (`openomf_lobby_match.erl:127-150`) for matches.
+  - It would be a new chunk then.
+
+**D11. Licences and reuse.**
+- **Licences:** OpenOMF is MIT. vnet and ENet are MIT, so they can be linked and vendored. `YQ:` and `DL:` are **GPL-2.0-or-later**: their `web/` and `scripts/` files carry `SPDX-License-Identifier: GPL-2.0-or-later`.
+- **Default:** reuse their **conventions and designs** (page structure, `config.js` rules, data cache, sync queue, hidden-tab mechanism, test layout) and write the code fresh under MIT. Do not copy GPL files into this repo.
+- **Exceptions:**
+  - `YQ:scripts/setup-emsdk.sh` comes from vnet's MIT script and may be adapted with credit.
+  - If the user relicenses their own page code as MIT for this project, copying becomes fine; ask before assuming.
+
+**D12. Determinism between browser and native builds.**
+- **The simulation is fixed point:** `fixedpt` is int32 24.8 (`src/utils/fixedpt.h:16-17`), positions and velocities are fixed point (`src/utils/vec.h:37-40`), the RNG is a uint32 LCG (`src/utils/random.c:20-23`), and serialisation uses explicit widths. Wasm is little-endian and does not contract floating-point multiply-adds, so a wasm build should agree with x86_64 native.
+- **Known exceptions** that call libm transcendentals inside the simulation, where musl (Emscripten), glibc and MSVC may differ in the last bit:
+  - `src/game/protos/player.c:819-827`: the fire-pit orb path, `sinf`/`cosf` straight into `obj->pos`.
+  - `src/game/scenes/arena.c:1363-1374`: scrap velocity, `sinf` and then an implicit float→fixedpt truncation, which looks like a bug of its own.
+  - Fixing either changes the simulation, so existing REC files may play differently. Raise them upstream as issues with evidence; don't change them silently in the port.
+- **Evidence:** C5 builds a headless wasm (null renderer and audio) and plays all 70 `rectests/*.REC` under node, comparing with native (`run_rectests.sh` does the native side). A failure there is a desync risk between browser and native players.
+
+**D13. Page design.**
+- The page (landing, data download progress, room panel, errors) gets its own look that fits OpenOMF and One Must Fall: dark steel and red, the arcade fighting-game feel. The look should be a choice, not a stock template.
+- Follow `YQ:` and `DL:` for structure only. The canvas keeps the game's 320×200 aspect ratio with integer or "fit" scaling (the game's own scalers still apply).
+
+---
+
+## 3. Chunks
+
+**Implementer tier:** **advanced** means design judgement across subsystems or hard-to-debug runtime behaviour; **standard** means well specified and mostly mechanical.
+
+**Common rules for every chunk:**
+- The reviewer runs the listed acceptance commands at the end.
+- Paths are relative to the repo root.
+- Each chunk keeps the native build (`USE_VNET=OFF` and `ON`) and `openomf_test_main` green.
+
+**Order:** C1 → C2 → C3 → C4 → C5 → C6 → C7.
+- C3 (renderer) may run in parallel with C2 once C2's main-loop change has landed.
+- C4 (ENet over vnet) is native-first and may start after C1 in parallel with C2 and C3, if `CMakeLists.txt` edits are coordinated.
+
+### C1. Emscripten build foundation (standard → advanced for CMake)
+
+- **Goal:** `scripts/build-wasm.sh` builds `openomf.{html,js,wasm}` from a clean checkout with the pinned toolchain. Every compile and link blocker is fixed; nothing needs to run yet. Native builds are unchanged.
+- **Work:**
+  - Merge `claude/upstream-portability-fixes`.
+  - Add submodules `ext/vnet` (v0.5.0) and `ext/enet` (v1.3.18).
+  - Scripts:
+    - `scripts/setup-emsdk.sh`: emsdk commit and Emscripten 7.0.5; CMake 3.31 from PyPI if older; writes `$DEPS_DIR/env.sh`.
+    - `scripts/fetch-deps.sh`: git clones at the pinned tags. Builds SDL2_mixer (core files only), libxmp, zlib (`-DZLIB_BUILD_TESTING=OFF`, see section 5), libpng and libconfuse into `$DEPS_DIR/wasm-prefix` with `emcmake`/`emconfigure`.
+    - `scripts/build-wasm.sh`.
+  - CMake: the `if(EMSCRIPTEN)` branch in `Dependencies.cmake` and `CMakeLists.txt` (D1), the GL include shim (D4), and the languages via the node emulator or the host recipe (D1).
+  - Code: the stdin console guard (D7), `USE_VNET` and the ENet submodule build natively (with `unix.c`/`win32.c` still, until C4), and the epoxy include switch.
+- **Acceptance:**
+  - `scripts/setup-emsdk.sh && scripts/fetch-deps.sh && scripts/build-wasm.sh` succeeds from scratch and a second run is a no-op check.
+  - The language files are in the output.
+  - `cmake -S . -B build && cmake --build build && build/openomf_test_main` passes natively, with `USE_VNET=OFF` and with `ON`.
+  - No `-sFULL_ES3` and no GitHub archive downloads anywhere (grep the scripts).
+
+### C2. Runtime bring-up: main loop, platform, page skeleton, single player (advanced)
+
+- **Goal:** single player runs in Chromium:
+  - intro, menus, a one-player fight against the AI with sound and music;
+  - quit returns to the page;
+  - settings persist across reloads.
+- **Work:**
+  - `engine_frame` and the native loop around it (D3), and the sleep and limiter guards.
+  - Browser defaults (D7); IDBFS mounts, `ENV` paths and the persist hook (D7).
+  - The page skeleton `web/index.html`, `web/page.js`, `web/config.js` (relay empty, assets URL), `web/data.js`: download the assets once, check the SHA-256, cache them in IndexedDB, write them to MEMFS before `main`.
+  - Audio unlock (D6); the F1, F5, F11, Tab and Backspace collisions with browser shortcuts (`engine.c:233-271`): call `preventDefault` only while the canvas has focus.
+  - Gamepads through SDL2's Emscripten joystick; check the standard-mapping path with `gamecontrollerdb.txt`.
+  - C2 can start before C3 by using whatever renders with the spike's shims, or a temporary `-sFULL_ES3`. C3 removes that.
+- **Acceptance:**
+  - `scripts/serve-wasm.sh` plus a Playwright test (`tests/web/singleplayer.spec.js`, Chromium): the page loads; the asset download completes; the canvas shows the start screen (pixel check against a stored hash band, not exact); key presses reach the menu.
+  - A reload keeps a changed setting (for example the sound volume) and is served from the IndexedDB cache with no second asset download.
+  - No page errors in the console.
+
+### C3. Renderer on WebGL2 (advanced)
+
+- **Goal:** the GL3 renderer runs on WebGL2 without `-sFULL_ES3`. The arena, translucency, shadows, remaps, credits and every scaler (none, bilinear, CRT) look as they do natively.
+- **Work:** everything in D4, under `__EMSCRIPTEN__` only where the native path must stay as it is. RGBA16F with an `EXT_color_buffer_float` check and a plain message if it is missing. Triangle-pair indices instead of multidraw. `glBufferSubData` instead of mapping. RGBA read-backs. The shader preamble.
+- **Acceptance:**
+  - A Playwright test compares the start screen, a menu and an arena frame from a REC played with `--play` at fixed ticks with native llvmpipe screenshots of the same ticks. Tolerance: palette-exact except the dither-noise pixels of `palette.frag`'s `noise()`.
+  - The CRT scaler shows scanlines.
+  - Native llvmpipe output is unchanged against `master` (the approach of section 7's shader check).
+
+### C4. ENet over vnet, rooms in the game (native first) (advanced)
+
+- **Goal:** two native builds play a fight through a local vnet relay by room code, and two native builds still play by IP as before. An automated test runs two ENet hosts with the real `net_controller` over vnet's loopback backend.
+- **Work:**
+  - `ext/enet-vnet/enet_vnet.c` (D2), compiled instead of ENet's `unix.c`/`win32.c` when `USE_VNET=ON`.
+  - `src/game/utils/net_vnet.c` with the context lifecycle and status (state, room, error) for menus and the page.
+  - MTU 1100 after every `enet_host_create` (`menu_listen.c:142`, `:163`; `menu_connect.c:76`; `lobby.c:952`, `:995`).
+  - The relay settings (D9), the menu changes in `menu_listen.c`/`menu_connect.c`, and `--connect room:CODE` and `--relay`.
+  - The non-blocking disconnect (D3).
+- **Tests:**
+  - `tests/net/` shell end-to-end, after `YQ:tests/net/lib.sh`: build vnet's relay (`ext/vnet/relay`, Go), start it on localhost, then two `openomf` processes under `xvfb-run` with `SDL_AUDIODRIVER=dummy`. One hosts with `--listen` and a relay and prints the room code from the log; the other joins with `--connect room:CODE`. Both play recorded inputs (`--rec` on each side) and the test checks that both REC files end with the same winner and score.
+  - The same over direct IP with no relay.
+  - A loopback unit test, run under `ctest`, that drives two ENet hosts through `enet_vnet.c` with `VNET_BACKEND_LOOPBACK` and impairment (5% loss, 80 ms delay, jitter). It checks that ENet connects, reliable data arrives in order, and a 1000-byte reliable packet is fragmented under the 1100 MTU.
+- **Acceptance:** the tests above, plus a manual check that a native `USE_VNET=ON` build still reaches the real lobby (`--lobby`) over vnet's UDP backend.
+
+### C5. Browser netplay, hidden tabs, determinism check (advanced)
+
+- **Goal:** two browser tabs fight through a relay by room code. A browser tab and a native build fight each other. A hidden tab keeps the match alive (D5). Wasm and native agree on all rectests.
+- **Work:**
+  - `RELAY_AUTO` with `config.js`'s relay (WebTransport, falling back to WebSocket).
+  - The page's net glue: `Module.omfNetRoom` and status, the room panel, the invite link.
+  - The wake / `MessageChannel` hidden passes and the 250 ms timer (D5).
+  - The headless wasm build (`OMF_VIDEO_RENDERERS=null`, null audio, `-sNODERAWFS`, `-sENVIRONMENT=node`) and `tests/determinism/run.sh`, which plays all 70 RECs natively and under node and compares the outcome lines `run_rectests.sh` checks. SDL's video init under node may need the dummy driver or a guard; find out in the chunk.
+- **Tests:**
+  - Playwright with two contexts and a local relay (`-dev-cert` for WebTransport, as in `YQ:tests/web`): host, join by code, a scripted fight (key presses on both sides), both pages report the same winner. Run over WebSocket and over WebTransport.
+  - Hide the host tab for 5 s mid-fight (reuse whatever `YQ:tests/web` does to make a tab hidden and throttled; CDP `Page.setWebLifecycleState` is one option); the match continues and ends normally.
+  - A native build joins a browser host.
+- **Acceptance:** the above, plus the determinism script reports 70 of 70 equal. If D12's libm cases make a REC differ, the chunk stops and reports with the evidence.
+
+### C6. Page polish, design, UX (standard, with a design pass)
+
+- **Goal:** the page is pleasant and clear.
+- **Work:**
+  - The landing page with the OMF look (D13); data download progress.
+  - Host and join panels; the invite link and copy button; join-from-link (`?room=`).
+  - Plain-words failures for every `VNET_E*` and for "this browser lacks WebGL2 / EXT_color_buffer_float".
+  - The fullscreen button; downloads for screenshots and RECs from `/persist/state`; a key-binding hint overlay.
+  - Mobile is out of scope; the page says so.
+- **Acceptance:**
+  - Playwright screenshots of each page state at a desktop size.
+  - Every error path is triggered in a test (bad code, relay down, room full).
+  - No console errors.
+  - Lighthouse accessibility ≥ 90 on the landing page.
+
+### C7. Deployment guide, docs, release packaging, one-shot test runner (standard)
+
+- **Goal:** someone else can build, test and deploy it.
+- **Work:**
+  - `doc/browser-port/README.md` (status, settled decisions), `building.md`, `deploy.md` (static site plus vnet relay: Caddy, nginx and Apache examples, WebTransport certificate, UDP 443, `-origins`), `playing-online.md`, `data-hosting.md` (D8), `code-facts.md`.
+  - `scripts/package-release.sh`: the web bundle, plus a native Linux build with vnet.
+  - `scripts/test-all.sh`: native tests, rectests, determinism, net end-to-end, Playwright.
+  - The README section for the fork, as `YQ:README.md` has.
+- **Acceptance:** a fresh clone, `scripts/test-all.sh` green, and the deploy guide followed in a container (as `YQ:tests/deploy` does).
+
+### Not in this plan
+
+- The browser lobby (D10); spectating over rooms; the modmanager and opus soundtrack mods in the browser.
+- A native Windows build with vnet (upstream's MSVC and MinGW builds keep working with `USE_VNET=OFF`; with `ON` it should work because vnet supports Winsock, but it is untested here).
+- Touch controls.
+
+---
+
+## 4. Testing resources and conventions
+
+- **Native packages** (Ubuntu): `libsdl2-dev libsdl2-mixer-dev libxmp-dev libenet-dev libepoxy-dev libpng-dev libconfuse-dev libcunit1-dev libopusfile-dev`, plus `xvfb` and `glslang-tools` for checks. Arch: the matching `sdl2 sdl2_mixer libxmp enet libepoxy libpng libconfuse cunit opusfile xorg-server-xvfb glslang`.
+- **Rendering:** natively under `xvfb-run -s "-screen 0 1280x800x24"` with `LIBGL_ALWAYS_SOFTWARE=1` (Mesa llvmpipe) and `SDL_AUDIODRIVER=dummy`. Set `OPENOMF_RESOURCE_PATH`, `OPENOMF_STATE_PATH` and `OPENOMF_CONFIG_PATH` to temporary directories.
+- **Browser:** the preinstalled Chromium and Playwright. Pass `--trace off` unless debugging.
+- **Relay:** Go builds `ext/vnet/relay/cmd/vnet-relay`; `-dev-cert` for WebTransport in tests.
+- **REC files:** `rectests/*.REC` (70), with `run_rectests.sh <build-dir>` for native.
+- **Network:** GitHub archive downloads are blocked in the development environment, and git clones work. Every dependency is fetched with git (section 5).
+
+## 5. Spike results (14 Dec 2026, throwaway code in the session scratchpad, not in this repo)
+
+- **Emscripten 6.0.13 and 7.0.5 both work.**
+  - Every OpenOMF source (199 files: core, OpenGL 3 renderer and helpers, SDL audio backend) compiles and links into `openomf.{html,js,wasm}`: about 1.9 MB of wasm at `-O1`, JS about 460 KB.
+  - The compile used upstream sources plus four shims, which section 7's fixes and C1 replace:
+    1. An epoxy header shim (`<GLES3/gl3.h>` plus `<stdbool.h>`/`<stddef.h>`).
+    2. A `GL_RGBA16` constant.
+    3. A `glMultiDrawArrays` prototype.
+    4. An `opus_load_memory` stub.
+  - The link needed `-sFULL_ES3` for buffer mapping (D4 removes it).
+  - On a strict `-std=c11` the build also needs `realpath`/`mkdtemp`/`fileno` declarations; CMake's default `gnu11` has them.
+- **Emscripten 7.0.5 notes:**
+  - It still ships the SDL2 (2.32.10) and SDL2_mixer (2.8.0) ports.
+  - Its zlib port moved to 1.4.
+  - zlib's own `infcover` test target no longer links under 7.0 (coverage runtime split out of `libclang_rt.builtins`), so build zlib with `-DZLIB_BUILD_TESTING=OFF`.
+  - vnet v0.5.0 builds without warnings under 7.0.5, and its `scripts/test-browser.sh` passes in full.
+- **Ports and GitHub archives:**
+  - Emscripten's ports download `github.com/.../archive/...` tarballs, which return 403 in the development environment.
+  - `EMCC_LOCAL_PORTS` works for `sdl2` (its port has a `SUBDIR`) but **not** for `sdl2_mixer` or `zlib` ("lacks .SUBDIR attribute").
+  - So SDL2_mixer, zlib and libpng are built from git clones (D1, C1). SDL2_mixer's core sources build with `-sUSE_SDL=2` and no codec defines.
+- **ENet's `unix.c`** compiles under Emscripten only with `-DHAS_SOCKLEN_T`. It is not used once `enet_vnet.c` exists (D2).
+- **Game data:** the asset zip downloads with a browser User-Agent (HTTP 406 for curl's default).
+- **Not run:** the wasm build in a browser. That needs D3's main-loop change, so C2 is the first run.
+
+## 6. Code facts (networking)
+
+- **All networking is ENet over UDP.** ENet calls are confined to `src/controller/net_controller.c`, `src/controller/spec_controller.c`, `src/game/scenes/lobby.c`, `src/game/scenes/mainmenu/menu_listen.c`, `menu_connect.c` and `src/main.c` (`enet_initialize`).
+  - The only other network code is `src/game/utils/nat.c` (UPnP via miniupnpc, NAT-PMP via libnatpmp, both off here).
+  - There is no TCP, HTTP or WebSocket anywhere.
+- **Channels** (from `NETWORKING.md`): 0 is lobby (reliable), 1 is peer-to-peer setup (clock alignment, menus; mixed), 2 is fight events (unsequenced inputs, reliable starts). Each ENet host has 3 channels.
+  - Hosts: `menu_listen` makes 1 peer, `menu_connect` 1, the lobby 2 (lobby plus opponent).
+- **Peer-to-peer:**
+  - `menu_listen.c:120-170`: binds a random port from 1024-65535, or `net_listen_port_start`..`end`; NAT mapping; shows the IP and port.
+  - `menu_connect.c:60-100`: `enet_host_create(NULL, 1, 3, 0, 0)`, `enet_address_set_host`, port from the field (default 2097), then `enet_host_connect`.
+  - Both poll `enet_host_service(..., 0)` every tick until connected, then create `net_controller`s.
+- **Lobby:**
+  - `lobby.c:1035-1050`: `net_lobby_address`:2098, ping interval 100 ms.
+  - It receives opponents' real IPv4 address and port (`PRESENCE` packets, `lobby.c:1176-1213`) and tries direct connects (`lobby_try_connect`, `lobby.c:837-850`, timeout `enet_peer_timeout(peer, 4, 1000, 1000)`). The server relays the match when both fail (`PACKET_RELAY`, `lobby.c:1368`).
+  - `net_controller` copies fight events to the lobby peer for result tracking and spectators (`net_controller.c:297-300`, `332-336`, `928-933`, `999-1004`).
+- **Blocking:** the only blocking ENet call is the disconnect wait (`net_controller.c:697-712`, up to 3 s per call); every other `enet_host_service` has timeout 0.
+- **The rollback netcode** (`net_controller.c`) sends all unacknowledged inputs every tick with `ENET_PACKET_FLAG_UNSEQUENCED` on channel 2, plus game-state hashes; a hash mismatch ends the match. Clock alignment uses an average RTT (`avg_rtt`, outliers beyond 2 SD dropped). Frame advantage is exchanged and the faster side is delayed (`:823-833`).
+- **Relay cost:** WebSocket's head-of-line blocking delays every input behind a lost TCP segment, which rollback feels directly. WebTransport (unreliable datagrams) is clearly better for fights, so `RELAY_AUTO`'s order is right. Measure both in C5 with vnet impairment.
+
+## 7. Upstream-able fixes (branch `claude/upstream-portability-fixes`, off `master` `740e7f7`)
+
+Each commit was verified with a native Debug build (GCC, `-Werror`) and `openomf_test_main` (294 tests passing):
+
+| Commit | Change | Verified by |
+|---|---|---|
+| `audio: Fix the build with USE_OPUSFILE=OFF` | adds the missing `opus_load_memory()` stub; before, linking failed with an undefined reference | `-DUSE_OPUSFILE=OFF` builds and links |
+| `utils: Fix the build with USE_LIBPNG=OFF` | the `!PNG_FOUND` stubs used `PERROR` (gone), old function names and a mismatched `const char *` signature; `vga_image.c` included `<png.h>` unused | `-DUSE_LIBPNG=OFF` builds |
+| `video: Include stdbool.h/stddef.h where the GL helpers use them` | `shaders.h`, `texture.c` and `vbo.c` relied on `<epoxy/gl.h>` pulling those in | builds against `<GLES3/gl3.h>` in the spike |
+| `shaders: Keep the GLSL valid for GLSL ES 3.00 as well` | the `gl_FragCoord` redeclaration, non-constant global initializers, implicit int→float conversions and uniform initializers, rewritten in forms valid in both dialects | every shader passes `glslangValidator` as GLSL 330 and as ESSL 300; start-screen rendering with and without the CRT scaler is pixel-identical to `master` under Mesa llvmpipe |
+
+**Candidates for later, for the user to decide on:**
+- `BuildLanguages.cmake`: name the `languagetool` target in `COMMAND` (instead of `$<TARGET_FILE:...>`) so cross builds run it through `CMAKE_CROSSCOMPILING_EMULATOR` (C1 will know whether that is enough).
+- The non-blocking disconnect (D3).
+- The libm determinism issues in D12: report them as issues, not patches.
+
+## 8. Open questions
+
+1. **Data licence (D8):** is the freeware status plus upstream's own redistribution enough to serve the asset files from the deployed site, or should the omf2097.com maintainers be asked first?
+2. **Page code reuse (D11):** write fresh under MIT (the default), or will you relicense your own `YQ:`/`DL:` page code as MIT for this repo?
+3. **D2's single path (ENet on vnet for direct IP play as well)** changes native networking under the hood. Accept it, or keep the OS sockets for direct play and the lobby (more code in `enet_vnet.c`)?
+4. **Relay deployment:** the same unadvertised relay as for the other ports (configured in `config.js`), or a separate one?
