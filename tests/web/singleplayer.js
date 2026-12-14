@@ -5,9 +5,11 @@
 //   - the page loads and downloads the game data once (openomf-assets.zip, checked and kept in IndexedDB);
 //   - the game starts from the click, runs in WebGL 2 with audio, and the canvas shows the main menu;
 //   - key presses reach the menu (the highlighted row moves);
-//   - a setting changed in the menus (the sound volume) is saved when the player quits, and the page ends cleanly;
-//   - a reload keeps that setting and takes the game data from IndexedDB, with no second download;
 //   - a one-player game reaches the arena (pilot, robot, the VS screen, then the fight against the AI);
+//   - a setting changed in the menus is written to IndexedDB as the game saves it, so a reload in the middle of a fight
+//     keeps it, and the game data then comes from IndexedDB, with no second download;
+//   - a setting changed just before quitting is kept too, and the page ends cleanly;
+//   - a tab hidden while the page loads the saved files loses none of them;
 //   - no page errors, console errors or dialogs on the way.
 //
 //   node tests/web/singleplayer.js        (after scripts/build-wasm.sh; WASM_DIR=DIR tests another build)
@@ -35,7 +37,9 @@ function check(ok, what, detail) {
 // in it, the selected row brighter. Positions below are fractions of the canvas, measured on the game's own frame.
 // In the arena, the health bars have pure red outlines; the top edge of the right one is a long red line.
 const ARENA = { x0: 0.69, x1: 0.96, y0: 0.019, y1: 0.026 };
+// The main menu's box has no title; a submenu's (CONFIGURATION, AUDIO) has a title and a gap above its rows.
 const MENU = { x0: 0.556, x1: 0.932, row0: 0.084, rowStep: 0.0547, rowHalf: 0.012, rows: 10, frameX0: 0.5, frameX1: 1.0, frameY0: 0.0, frameY1: 0.68 };
+const SUB = { x0: 0.55, x1: 0.95, row0: 0.271, rowStep: 0.0545, rowHalf: 0.012, rows: 7 };
 
 // The canvas as the browser composites it (an element screenshot: reading a WebGL canvas directly gives a blank
 // picture), analysed in a page of a context of its own (`analyser`, so that the game's page is never in the
@@ -47,7 +51,7 @@ async function picture(page, name) {
     throw new Error('no picture of the canvas: page state ' + await page.evaluate(() => window.omfState + ': ' + document.getElementById('status').textContent + '\n' + window.omfErr.slice(-12).join('\n')) + '; ' + e.message.split('\n')[0]);
   });
   if (SHOTS && name) { fs.writeFileSync(path.join(SHOTS, name + '.png'), png); }
-  return analyser.evaluate(async ([data, M, A]) => {
+  return analyser.evaluate(async ([data, M, A, S]) => {
       const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + data)).blob());
       const c = document.createElement('canvas');
       c.width = bmp.width; c.height = bmp.height;
@@ -69,24 +73,49 @@ async function picture(page, name) {
           }
         }
       }
-      const rows = [];
-      for (let k = 0; k < M.rows; k++) {
-        const yc = M.row0 + k * M.rowStep;
-        let sum = 0, n = 0;
-        for (let y = Math.floor(H * (yc - M.rowHalf)); y < H * (yc + M.rowHalf); y++) {
-          for (let x = Math.floor(W * M.x0); x < W * M.x1; x++) { const i = (y * W + x) * 4; if (px[i + 1] > px[i] + 40 && px[i + 1] > px[i + 2] + 40) { sum += px[i + 1]; n++; } }
+      // the mean green of the green text in each row of a menu's geometry G
+      const rowsOf = (G) => {
+        const rows = [];
+        for (let k = 0; k < G.rows; k++) {
+          const yc = G.row0 + k * G.rowStep;
+          let sum = 0, n = 0;
+          for (let y = Math.floor(H * (yc - G.rowHalf)); y < H * (yc + G.rowHalf); y++) {
+            for (let x = Math.floor(W * G.x0); x < W * G.x1; x++) { const i = (y * W + x) * 4; if (px[i + 1] > px[i] + 40 && px[i + 1] > px[i + 2] + 40) { sum += px[i + 1]; n++; } }
+          }
+          rows.push(n ? sum / n : 0);
         }
-        rows.push(n ? sum / n : 0);
-      }
-      return { lit: lit / (W * H), frame: blue / area, bar: red / redArea, rows, width: W, height: H };
-  }, [png.toString('base64'), MENU, ARENA]);
+        return rows;
+      };
+      return { lit: lit / (W * H), frame: blue / area, bar: red / redArea, rows: rowsOf(M), sub: rowsOf(S), width: W, height: H };
+  }, [png.toString('base64'), MENU, ARENA, SUB]);
 }
 const menuShown = (p) => p.frame > 0.01 && p.rows.filter((v) => v > 60).length >= 8;
 const arenaShown = (p) => p.bar > 0.6;
-const selectedRow = (p) => p.rows.indexOf(Math.max.apply(null, p.rows));
+
+// The selected row of the main menu ('rows') or of a submenu ('sub'): its text is brighter, but it pulses, so this
+// looks at a few frames and takes each row's brightest. -1 if no row stands out.
+async function selected(page, which) {
+  let best = null;
+  for (let i = 0; i < 4; i++) {
+    const r = (await picture(page))[which];
+    best = best ? best.map((v, k) => Math.max(v, r[k])) : r;
+    await page.waitForTimeout(90);
+  }
+  const top = Math.max.apply(null, best);
+  return top > 160 ? best.indexOf(top) : -1;
+}
+// Moves a menu's selection to row `want` with the down arrow (menus wrap around). Checked on the picture, not counted:
+// a press the game sees for longer than 300 ms of game time repeats.
+async function selectIn(page, which, rows, want) {
+  for (let i = 0; i < rows + 4; i++) {
+    if (await selected(page, which) === want) { return true; }
+    await tap(page, 'ArrowDown');
+  }
+  return false;
+}
 
 // A key press the game's polling is sure to see (a plain press() can be down and up between two frames).
-async function tap(page, key) { await page.keyboard.down(key); await page.waitForTimeout(120); await page.keyboard.up(key); await page.waitForTimeout(250); }
+async function tap(page, key) { await page.keyboard.down(key); await page.waitForTimeout(80); await page.keyboard.up(key); await page.waitForTimeout(250); }
 
 async function waitState(page, states, timeout) {
   await page.waitForFunction((l) => l.indexOf(window.omfState) >= 0, [].concat(states), { timeout: timeout || 60000, polling: 100 });
@@ -105,16 +134,6 @@ async function toMenu(page) {
   return picture(page, 'no-menu');
 }
 
-// Moves the main menu's selection to row `want` with the down arrow.
-async function selectRow(page, want) {
-  for (let i = 0; i < 12; i++) {
-    const s = selectedRow(await picture(page));
-    if (s === want) { return true; }
-    await tap(page, 'ArrowDown');
-  }
-  return false;
-}
-
 async function main() {
   if (!fs.existsSync(path.join(BUILD, 'openomf.wasm'))) { throw new Error(BUILD + '/openomf.wasm not found: run scripts/build-wasm.sh'); }
   const server = await serve(BUILD, 0);
@@ -129,7 +148,13 @@ async function main() {
     const page = await context.newPage();
     page.on('pageerror', (e) => problems.push('pageerror: ' + e.message));
     page.on('dialog', (d) => { problems.push('dialog: ' + d.message()); d.dismiss().catch(() => {}); });
-    page.on('console', (m) => { if (m.type() === 'error') { problems.push('console error: ' + m.text()); } });
+    // console errors, and WebGL's own complaints, which arrive as warnings
+    page.on('console', (m) => {
+      if (m.type() === 'error' || /WebGL: INVALID|GL_INVALID|GL ERROR/i.test(m.text())) { problems.push('console ' + m.type() + ': ' + m.text()); }
+    });
+
+    const readConf = () => page.evaluate(() => { const b = window.omfTest.readFile('/persist/config/openomf.conf'); return b ? new TextDecoder().decode(b) : ''; });
+    const confLine = (conf, key) => (conf.match(new RegExp(key + '.*')) || ['none'])[0];
 
     console.log('first visit');
     await page.goto(base);
@@ -139,9 +164,10 @@ async function main() {
     check(zipRequests() === 1, 'openomf-assets.zip was requested once', String(zipRequests()));
 
     await page.click('#start');
-    check(await waitState(page, ['running', 'error', 'ended'], 10000) === 'running', 'the game runs after the click');
-    // the game's log is on stderr (window.omfErr)
-    await page.waitForFunction(() => window.omfErr.concat(window.omfOut).some((l) => /BEGIN GAME LOG/.test(l)), null, { timeout: 30000 });
+    // the game's log is on stderr (window.omfErr); main() has run once it says BEGIN GAME LOG
+    await page.waitForFunction(() => window.omfErr.concat(window.omfOut).some((l) => /BEGIN GAME LOG/.test(l)) || window.omfState !== 'running',
+      null, { timeout: 30000 });
+    check(await page.evaluate(() => window.omfState) === 'running', 'the game runs after the click');
     const out = await page.evaluate(() => window.omfErr.concat(window.omfOut).join('\n'));
     check(/Version: OpenGL ES 3\.0 \(WebGL 2\.0/.test(out), 'the renderer runs on WebGL 2');
     check(/Opened audio device/.test(out), 'the audio device opened');
@@ -153,48 +179,34 @@ async function main() {
     await picture(page, 'main-menu');
 
     // Keys reach the menu: the highlighted row follows the down arrow.
-    const before = selectedRow(await picture(page));
+    const before = await selected(page, 'rows');
     await tap(page, 'ArrowDown');
-    const after = selectedRow(await picture(page));
+    const after = await selected(page, 'rows');
     check(after === (before + 1) % MENU.rows, 'the down arrow moves the menu selection', before + ' -> ' + after);
 
-    // CONFIGURATION (row 4) > AUDIO OPTIONS (the sixth entry) > SOUND one step down, from 5 to 4.
-    check(await selectRow(page, 4), 'CONFIGURATION is selected');
-    await tap(page, 'Enter');
-    for (let i = 0; i < 5; i++) { await tap(page, 'ArrowDown'); }
-    await tap(page, 'Enter');
-    await picture(page, 'audio-menu');
-    await tap(page, 'ArrowLeft');
-    await tap(page, 'Escape');                           // leaves AUDIO
-    await tap(page, 'Escape');                           // leaves CONFIGURATION
-    await picture(page, 'back-to-main');
-    // QUIT: the first Escape selects it, the second takes it; Escape skips the credits, and the game ends.
-    await tap(page, 'Escape');
-    await tap(page, 'Escape');
-    for (let i = 0; i < 10 && await page.evaluate(() => window.omfState) === 'running'; i++) {
-      await tap(page, 'Escape');
-      await page.waitForTimeout(500);
+    // CONFIGURATION (row 4) > AUDIO OPTIONS (row 5) > SOUND (row 0) or MUSIC (row 1), turned down from 5.
+    async function audioMenu(row, what) {
+      check(await selectIn(page, 'rows', MENU.rows, 4), 'CONFIGURATION is selected');
+      await tap(page, 'Enter');
+      await page.waitForTimeout(300);
+      check(await selectIn(page, 'sub', SUB.rows, 5), 'AUDIO OPTIONS is selected');
+      await tap(page, 'Enter');
+      await page.waitForTimeout(300);
+      check(await selectIn(page, 'sub', SUB.rows, row), what + ' is selected');
+      await tap(page, 'ArrowLeft');
+      await picture(page, 'audio-menu-' + row);
+      await tap(page, 'Escape');                         // leaves AUDIO
+      await tap(page, 'Escape');                         // leaves CONFIGURATION
+      await page.waitForTimeout(300);
     }
-    check(await waitState(page, ['ended', 'error'], 20000) === 'ended', 'quitting ends the game and the page says so',
-      await page.locator('#status').textContent());
-    check((await page.evaluate(() => window.omfExit || {})).code === 0, 'exit status 0');
-    const conf1 = await page.evaluate(() => { const b = window.omfTest.readFile('/persist/config/openomf.conf'); return b ? new TextDecoder().decode(b) : ''; });
-    check(/sound_vol\s*=\s*4\b/.test(conf1), 'openomf.conf has the new sound volume', (conf1.match(/sound_vol.*/) || ['none'])[0]);
+    // The value saved for `key` in openomf.conf, or -1.
+    const confValue = (conf, key) => { const m = new RegExp('^\\s*' + key + '\\s*=\\s*(\\d+)', 'm').exec(conf); return m ? +m[1] : -1; };
+    await audioMenu(0, 'SOUND');
 
-    console.log('reload');
-    await page.reload();
-    check(await waitState(page, ['ready', 'error', 'ended']) === 'ready', 'the page gets ready again');
-    const data2 = await page.evaluate(() => window.omfData);
-    check(data2 && data2.fromCache && data2.files === 55, 'the game data came from IndexedDB', JSON.stringify(data2));
-    check(zipRequests() === 1, 'no second download of openomf-assets.zip', String(zipRequests()));
-    const conf2 = await page.evaluate(() => { const b = window.omfTest.readFile('/persist/config/openomf.conf'); return b ? new TextDecoder().decode(b) : ''; });
-    check(/sound_vol\s*=\s*4\b/.test(conf2), 'the sound volume was kept across the reload', (conf2.match(/sound_vol.*/) || ['none'])[0]);
-    await page.click('#start');
-    check(await waitState(page, ['running', 'error', 'ended'], 10000) === 'running', 'the game runs again');
-    check(menuShown(await toMenu(page)), 'the main menu shows again');
-
-    // ONE PLAYER GAME: Enter picks the pilot and the robot, the VS screen passes, and the fight starts.
-    check(await selectRow(page, 0), 'ONE PLAYER GAME is selected');
+    // ONE PLAYER GAME: leaving the main menu saves the settings (and the page writes them to IndexedDB as the file
+    // closes). Enter picks the pilot and the robot, the VS screen passes, and the fight starts.
+    const syncsBefore = await page.evaluate(() => window.omfSyncs);
+    check(await selectIn(page, 'rows', MENU.rows, 0), 'ONE PLAYER GAME is selected');
     await tap(page, 'Enter');
     let arena = null;
     for (let i = 0; i < 24 && !arena; i++) {
@@ -205,6 +217,68 @@ async function main() {
     }
     await picture(page, 'arena');
     check(!!arena, 'a one-player game reaches the arena');
+    const sound = confValue(await readConf(), 'sound_vol');
+    check(sound >= 0 && sound < 5, 'openomf.conf has the lowered sound volume', confLine(await readConf(), 'sound_vol'));
+    check(await page.evaluate((n) => window.omfSyncs > n, syncsBefore), 'the saved settings were written to IndexedDB while the game runs');
+
+    console.log('reload during the fight');
+    await page.reload();
+    check(await waitState(page, ['ready', 'error', 'ended']) === 'ready', 'the page gets ready again');
+    const data2 = await page.evaluate(() => window.omfData);
+    check(data2 && data2.fromCache && data2.files === 55, 'the game data came from IndexedDB', JSON.stringify(data2));
+    check(zipRequests() === 1, 'no second download of openomf-assets.zip', String(zipRequests()));
+    check(sound >= 0 && confValue(await readConf(), 'sound_vol') === sound, 'the sound volume was kept across the reload (no quit)', confLine(await readConf(), 'sound_vol'));
+
+    // Saved files the next load must not lose, however the tab behaves while it loads them.
+    await page.evaluate(async () => {
+      const FS = window.omfTest.FS;
+      FS.mkdir('/persist/state/junk');
+      for (let i = 0; i < 300; i++) { FS.writeFile('/persist/state/junk/f' + i, new Uint8Array(2000).fill(i & 255)); }
+      await window.omfTest.syncNow();
+    });
+    // From now on, every load of the page tells it once that it was hidden while /persist was half read in.
+    await page.addInitScript(() => {
+      const t = setInterval(() => {
+        const FS = window.omfTest && window.omfTest.FS;
+        let n = -1;
+        try { n = FS.readdir('/persist/state/junk').length - 2; } catch (e) { /* not there yet */ }
+        if (n > 0 && n < 300 && !window.hiddenDuringLoad) {
+          window.hiddenDuringLoad = n;
+          Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+          document.dispatchEvent(new Event('visibilitychange'));
+          delete document.visibilityState;
+        }
+        if (['ready', 'error', 'ended'].indexOf(window.omfState) >= 0) { clearInterval(t); }
+      }, 0);
+    });
+
+    await page.click('#start');
+    check(await waitState(page, ['running', 'error', 'ended'], 10000) === 'running', 'the game runs again');
+    check(menuShown(await toMenu(page)), 'the main menu shows again');
+    await audioMenu(1, 'MUSIC');
+    // QUIT: the first Escape selects it, the second takes it; Escape skips the credits, and the game ends.
+    await tap(page, 'Escape');
+    await tap(page, 'Escape');
+    for (let i = 0; i < 10 && await page.evaluate(() => window.omfState) === 'running'; i++) {
+      await tap(page, 'Escape');
+      await page.waitForTimeout(500);
+    }
+    check(await waitState(page, ['ended', 'error'], 20000) === 'ended', 'quitting ends the game and the page says so',
+      await page.locator('#status').textContent());
+    check((await page.evaluate(() => window.omfExit || {})).code === 0, 'exit status 0');
+
+    console.log('reload after quitting, hidden while loading');
+    await page.reload();
+    check(await waitState(page, ['ready', 'error', 'ended']) === 'ready', 'the page gets ready again');
+    const music = confValue(await readConf(), 'music_vol');
+    check(music >= 0 && music < 5, 'the music volume saved at quit was kept', confLine(await readConf(), 'music_vol'));
+    check(await page.evaluate(() => window.hiddenDuringLoad > 0), 'the page was told it was hidden while it loaded the saved files',
+      String(await page.evaluate(() => window.hiddenDuringLoad)));
+    await page.waitForTimeout(2500);                     // the sync queue's safety net has run by now
+    await page.reload();
+    check(await waitState(page, ['ready', 'error', 'ended']) === 'ready', 'the page gets ready again');
+    const junk = await page.evaluate(() => { try { return window.omfTest.listFiles('/persist/state/junk').length; } catch (e) { return 0; } });
+    check(junk === 300, 'no saved file was lost to the hide during the load', junk + ' of 300');
 
     check(problems.length === 0, 'no page errors, console errors or dialogs', problems.slice(0, 5).join(' | '));
     await context.close();

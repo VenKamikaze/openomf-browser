@@ -118,7 +118,11 @@
                      function () { finish(msg + '\n(Saving to the browser failed.)', code !== 0); });
     },
     onAbort: function (what) {
-      finish('The game crashed: ' + describe(what) + '\nReload the page to try again.', true);
+      // still loading: openomf.js could not fetch or compile openomf.wasm
+      if (window.omfState === 'loading') { loadFailed(what); return; }
+      var msg = 'The game crashed: ' + describe(what) + '\nReload the page to try again.';
+      stopSyncing();
+      syncNow().then(function () { finish(msg, true); }, function () { finish(msg, true); });
     }
   };
 
@@ -176,7 +180,19 @@
     }
     return queued;
   }
-  function syncIfChanged() { if (PERSIST && FS && persistSignature() !== lastSignature) { syncNow().catch(function () {}); } }
+  // Only once startSyncing() has run: before that, IndexedDB is still being read into /persist, and a write of a half
+  // loaded folder would delete from IndexedDB everything not read yet.
+  // A write that failed (a full disk) is not tried again until something else changes.
+  var failedSignature = null;
+  function syncIfChanged() {
+    if (!syncing) { return; }
+    var sig = persistSignature();
+    if (sig === lastSignature || sig === failedSignature) { return; }
+    syncNow().then(function () { failedSignature = null; }, function () {
+      if (failedSignature === null) { showNote('Your settings and saved pilots could not be kept in this browser (its storage refused them).'); }
+      failedSignature = sig;
+    });
+  }
 
   // The game writes its files with plain C file calls (settings_save, sg_save, scores_write, recordings): watch the
   // closes of files opened for writing in the persisted folders, and write to IndexedDB a moment after the last one.
@@ -193,16 +209,16 @@
       var r = realClose.apply(FS, arguments);
       if (wrote && path && path.indexOf(PERSIST_DIR + '/') === 0 && !/\/openomf\.log$/.test(path)) {
         clearTimeout(closeTimer);
-        closeTimer = setTimeout(function () { syncNow().catch(function () {}); }, CLOSE_DELAY_MS);
+        closeTimer = setTimeout(syncIfChanged, CLOSE_DELAY_MS);
       }
       return r;
     };
     // A safety net for anything changed without a close.
     syncTimer = setInterval(syncIfChanged, 1000);
+    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') { syncIfChanged(); } });
+    window.addEventListener('pagehide', syncIfChanged);
   }
   function stopSyncing() { clearInterval(syncTimer); }
-  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') { syncIfChanged(); } });
-  window.addEventListener('pagehide', syncIfChanged);
 
   function showProgress(p) {
     showStatus(p.text || '');
@@ -248,6 +264,12 @@
       startSyncing();
       ready_();
     });
+  }
+  // A message for the player: on the start screen, or under the picture while the game runs.
+  function showNote(text) {
+    noteEl.textContent = text;
+    noteEl.hidden = !text;
+    if (running) { helpEl.textContent = text; helpEl.hidden = false; }
   }
   function ready_() {
     setState('ready');
@@ -311,7 +333,7 @@
   ['keydown', 'keyup', 'keypress'].forEach(function (type) {
     window.addEventListener(type, function (e) {
       if (!running || e.target !== canvas) { return; }
-      if (e.code === 'F11' || (e.code === 'Enter' && e.altKey)) {
+      if (e.code === 'F11' || ((e.code === 'Enter' || e.code === 'NumpadEnter') && e.altKey)) {
         e.stopImmediatePropagation(); e.preventDefault();
         if (type === 'keydown' && !e.repeat) { toggleFullscreen(); }
         return;
@@ -333,6 +355,15 @@
   document.addEventListener('fullscreenchange', function () {
     fullscreenBtn.textContent = document.fullscreenElement ? 'Leave full screen (F11)' : 'Full screen (F11)';
   });
+  // SDL reads the canvas's CSS size again only on a window resize, which does not come when the stage alone changes
+  // size (full screen in an already full-screen browser, a layout change): send one then.
+  if (window.ResizeObserver) {
+    var lastStage = '';
+    new ResizeObserver(function () {
+      var r = stageEl.getBoundingClientRect(), key = Math.round(r.width) + 'x' + Math.round(r.height);
+      if (key !== lastStage) { lastStage = key; if (running) { window.dispatchEvent(new Event('resize')); } }
+    }).observe(stageEl);
+  }
 
   // ---- Gamepads ---------------------------------------------------------------------------------------------
   // SDL reads gamepads through the browser's Gamepad API. A pad the browser maps to the "standard" layout works as an
@@ -360,6 +391,15 @@
   }
 
   // ---- Load the game ----------------------------------------------------------------------------------
+
+  // Emscripten's loader reports a failed openomf.data or openomf.wasm download as an unhandled rejection (or an
+  // error) and then waits for ever: while the page is still loading, either ends it with a message.
+  function loadFailed(e) {
+    if (window.omfState !== 'loading') { return; }
+    finish('The game files could not be loaded (' + describe(e) + '). Check the connection and reload the page.', true);
+  }
+  window.addEventListener('unhandledrejection', function (ev) { loadFailed(ev.reason); });
+  window.addEventListener('error', function (ev) { loadFailed(ev.error || ev.message); });
 
   var script = document.createElement('script');
   script.src = 'openomf.js';

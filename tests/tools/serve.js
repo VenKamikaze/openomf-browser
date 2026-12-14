@@ -23,7 +23,8 @@ const TYPES = {
 function makeHandler(root, requests) {
   return (req, res) => {
     let url;
-    try { url = decodeURIComponent(req.url.split('?')[0]); } catch (e) { res.writeHead(400); res.end('bad url'); return; }
+    try { url = decodeURIComponent(req.url.split('?')[0]); } catch (e) { url = null; }
+    if (url === null || url.indexOf('\0') >= 0) { res.writeHead(400); res.end('bad url'); requests.push({ url: req.url, status: 400 }); return; }
     const rel = path.normalize(url === '/' ? '/index.html' : url);
     const file = path.join(root, rel);
     if (!file.startsWith(root + path.sep)) { res.writeHead(403); res.end(); requests.push({ url, status: 403 }); return; }

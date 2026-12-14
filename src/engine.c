@@ -36,7 +36,8 @@ static int start_timeout = 30;
 static int enable_screen_updates = 1;
 static int debug_palette_number = 0;
 
-// Used by hotkey.
+#ifndef __EMSCRIPTEN__
+// Used by hotkey. In the browser the page owns full screen (web/page.js takes F11 and Alt+Enter before SDL sees them).
 static void toggle_fullscreen(void) {
     video_mode mode = *video_get_mode();
     mode.fs_mode = mode.fs_mode == FULLSCREEN_OFF ? FULLSCREEN_BORDERLESS : FULLSCREEN_OFF;
@@ -53,6 +54,7 @@ static bool is_fullscreen_hotkey(const SDL_KeyboardEvent *key) {
     const bool is_alt = key->keysym.mod & KMOD_ALT;
     return is_enter && is_alt;
 }
+#endif
 
 int engine_init(const engine_init_flags *init_flags) {
     const settings *setting = settings_get();
@@ -266,12 +268,14 @@ static bool engine_frame(engine_loop *l) {
                 run = 0;
                 break;
             case SDL_KEYDOWN:
+#ifndef __EMSCRIPTEN__
                 if(is_fullscreen_hotkey(&e.key)) {
                     if(!e.key.repeat) {
                         toggle_fullscreen();
                     }
                     continue; // Eat event so that ALT+ENTER does not show up as punch.
                 }
+#endif
                 if(e.key.keysym.sym == SDLK_F1) {
                     video_schedule_screenshot(save_screenshot);
                 }
@@ -430,7 +434,9 @@ static bool engine_frame(engine_loop *l) {
             l->dynamic_wait -= dyntick_ms;
             if(l->gs->delay > 0) {
                 log_debug("applying delay %d", l->gs->delay);
+#ifndef __EMSCRIPTEN__
                 time_sleep_ms(4);
+#endif
                 l->gs->delay--;
                 l->dynamic_wait -= 4;
             }

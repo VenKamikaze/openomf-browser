@@ -2,8 +2,8 @@
 //
 // Settings of a deployed page. Adapted from yquake2-browser web/config.js.
 //
-// A person hosting the game edits this file in the folder that is served (not build-web/site/config.js, which every
-// build overwrites).
+// A person hosting the game edits this file in the folder that is served (not build-web/site/config.js, which a build
+// overwrites whenever web/config.js has changed).
 //
 //   data.assets  The One Must Fall 2097 game data (freeware): openomf-assets.zip, served UNMODIFIED from this site, next
 //                to the page (scripts/fetch-assets.sh puts it there, with the checks). The page downloads it once with

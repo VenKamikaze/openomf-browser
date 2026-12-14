@@ -194,6 +194,11 @@ component *menu_video_create(scene *s) {
         "the display to the chosen resolution and refresh rate.",
         fs_mode_toggled, local, &setting->video.fs_mode, fs_mode_opts, 3);
     menu_attach(menu, local->fs_selector);
+#ifdef __EMSCRIPTEN__
+    // The page owns full screen in the browser: its button, F11 or Alt+Enter.
+    component_set_help_text(local->fs_selector, "In the browser, use the page's full screen button, F11 or Alt+Enter.");
+    component_disable(local->fs_selector, true);
+#endif
 
     // Resolution selector; window size, or the display mode in exclusive fullscreen.
     local->res_selector = textselector_create(

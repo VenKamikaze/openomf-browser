@@ -4,9 +4,9 @@
 # Builds the browser version of OpenOMF into build-web/site/, the folder a web
 # server serves (scripts/serve-wasm.sh does it locally):
 #
-#   index.html, page.js,     the page, copied from web/ (a deployed site edits
-#   page.css, data.js,       its own config.js, not this one)
-#   config.js
+#   index.html, page.js,     the page, copied from web/ when it changes (a
+#   page.css, data.js,       deployed site edits its own config.js, not this
+#   config.js                one)
 #   openomf.{js,wasm}        the game
 #   openomf.data             packaged files: resources/ (openomf.bk,
 #                            gamecontrollerdb.txt, the language files) at
