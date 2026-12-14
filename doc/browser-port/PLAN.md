@@ -1,6 +1,6 @@
 # Browser port and vnet networking: work plan
 
-Status: **revision 1 (14 Dec 2026), nothing implemented yet.** This file is the hand-off for the chunks below. Each chunk is meant to be finished, reviewed and fixed in one session, the way the Yamagi Quake II and Doom Legacy browser ports were done.
+Status: **revision 2 (14 Dec 2026), nothing implemented yet.** Revision 2 records the user's answers to revision 1's open questions (section 0, items 4-6). This file is the hand-off for the chunks below. Each chunk is meant to be finished, reviewed and fixed in one session, the way the Yamagi Quake II and Doom Legacy browser ports were done.
 
 **Repos and pins**
 
@@ -29,6 +29,9 @@ Status: **revision 1 (14 Dec 2026), nothing implemented yet.** This file is the 
    - A relay gateway that would let browser players into it is written up as a proposal in vnet: `doco/proposal-udp-gateway.md`. It is not part of this plan (D10).
 2. **Small, clear fixes go on their own branch off `master`,** so they can be offered upstream. Four are there already (section 7). Chunks that find more add them to that branch first, then merge it into the port branch.
 3. **Use Emscripten 7.0.5,** not 6.x (checked; section 5).
+4. **The freeware game data may be served from the deployed site** (D8).
+5. **The browser and vnet code in `YQ:` and `DL:` may be reused.** The user contributed it to their own repositories, so it may be adapted here (D11).
+6. **Native OpenOMF also runs ENet over vnet in this port,** for direct IP play and the lobby as well as for rooms (D2). There is no OS-socket fallback path.
 
 ---
 
@@ -57,7 +60,7 @@ Status: **revision 1 (14 Dec 2026), nothing implemented yet.** This file is the 
   - ENet's operating-system layer (`unix.c` and `win32.c`, 23 functions) is replaced by `enet_vnet.c`, which runs every ENet socket on vnet (D2).
   - The game's ENet code (`net_controller.c`, `menu_listen.c`, `menu_connect.c`, `spec_controller.c`, `lobby.c`) stays almost as it is.
 - **Rooms instead of addresses.** The host is `10.0.0.1` in its room; the joiner connects ENet to `10.0.0.1:<port>`. Native builds keep direct IP play and the lobby (over vnet's UDP backend) and gain rooms when a relay is configured, so native and browser players can meet in a room.
-- **The page around the game** (`web/`) holds the relay configuration, the asset download and cache, host and join (room panel, invite link), and plain-words failures. It follows `YQ:web/` conventions, but the code is written fresh (D11).
+- **The page around the game** (`web/`) holds the relay configuration, the asset download and cache, host and join (room panel, invite link), and plain-words failures. It is adapted from `YQ:web/` (D11).
 
 ---
 
@@ -96,9 +99,8 @@ Status: **revision 1 (14 Dec 2026), nothing implemented yet.** This file is the 
   - After every `enet_host_create`, OpenOMF sets `host->mtu = 1100`. The `connect` and `verify_connect` handshakes then settle on `min(local, remote)` (`protocol.c:380-392`, `:983-992`), so a peer never sends more, even to an unmodified native peer.
   - ENet fragments larger reliable packets itself, so **no fragmentation shim is needed** (unlike `YQ:net_frag.c`).
   - `enet_vnet.c` still refuses anything over 1100 bytes and logs it.
-- **Why not keep the OS layer for direct play?** A single code path is simpler, it puts the loopback backend under the netcode, and vnet's UDP backend already handles IPv4 and IPv6 sockets on Linux, macOS and Windows.
-  - The risk is a native behaviour change (socket buffer sizes, `SO_REUSEADDR`). C4 compares native direct play before and after.
-  - If that turns out badly, the fallback is a dispatch inside `enet_vnet.c` (OS sockets for direct play, vnet for rooms), which is more code.
+- **Native builds use vnet too (the user's decision).** Direct IP play and the lobby run over vnet's UDP backend, rooms over its relay backends; ENet's OS layer is not built when `USE_VNET=ON`. A single code path is simpler, it puts the loopback backend under the netcode, and vnet's UDP backend already handles IPv4 and IPv6 sockets on Linux, macOS and Windows.
+  - The cost is a native behaviour change under the hood (socket buffer sizes, `SO_REUSEADDR`). C4 compares native direct play and the lobby before and after, and reports any difference rather than adding an OS-socket path.
 
 **D3. Main loop: `emscripten_set_main_loop_arg`, no ASYNCIFY.**
 - `engine_run()` (`src/engine.c:176-425`) becomes `engine_frame(engine_ctx *)` plus a native `while` loop around it. The loop's locals (`gs`, `dynamic_wait`, `static_wait`, `frame_start`, `mouse_visible_ticks`, `debugger_proceed`, the startup countdown at `engine.c:191-201`) move into the struct.
@@ -159,7 +161,7 @@ Status: **revision 1 (14 Dec 2026), nothing implemented yet.** This file is the 
 - **Unpacking:** `scripts/fetch-assets.sh` downloads the pinned zip (the pins table at the top, browser User-Agent, SHA-256 check) and unpacks `OMF2097/*` into the build output as `assets/` (61 files with the language files).
 - **Delivery:** the page downloads them same-origin and keeps them in IndexedDB, keyed by the zip's SHA-256. It never fetches omf2097.com at runtime (no CORS, and the server checks the User-Agent).
 - **No upload path:** the data is freeware and small (6 MB), and upstream ships it in its AppImage.
-- **Licence text:** the zip carries no licence file. `doc/browser-port/data-hosting.md` records the source, the freeware status and upstream's own redistribution, and the deploy guide repeats it. **Open question for the user:** whether that is enough, or whether to get the omf2097.com maintainers' explicit OK before a public deployment.
+- **Licence text:** the zip carries no licence file. `doc/browser-port/data-hosting.md` records the source, the freeware status and upstream's own redistribution, and the deploy guide repeats it. **The user's decision (14 Dec 2026):** that is enough; the site serves the data.
 
 **D9. Rooms, relay configuration and the menus. No vnet changes.**
 - **Settings:** new `settings_network` fields, empty by default **in the code**: `net_relay` (WebSocket URL), `net_relay_udp` (native `host:port`), `net_relay_wt`, `net_relay_certhash`. The page sets them only from `web/config.js`, which ships with no relay. Natively the player sets `net_relay_udp` in `openomf.conf` or on the command line (`--relay`).
@@ -190,10 +192,10 @@ Status: **revision 1 (14 Dec 2026), nothing implemented yet.** This file is the 
 
 **D11. Licences and reuse.**
 - **Licences:** OpenOMF is MIT. vnet and ENet are MIT, so they can be linked and vendored. `YQ:` and `DL:` are **GPL-2.0-or-later**: their `web/` and `scripts/` files carry `SPDX-License-Identifier: GPL-2.0-or-later`.
-- **Default:** reuse their **conventions and designs** (page structure, `config.js` rules, data cache, sync queue, hidden-tab mechanism, test layout) and write the code fresh under MIT. Do not copy GPL files into this repo.
-- **Exceptions:**
-  - `YQ:scripts/setup-emsdk.sh` comes from vnet's MIT script and may be adapted with credit.
-  - If the user relicenses their own page code as MIT for this project, copying becomes fine; ask before assuming.
+- **The user's decision (14 Dec 2026):** the browser and vnet code in `YQ:` and `DL:` (the page under `web/`, the scripts, the tests, the net and hidden-tab glue) was contributed by the user to their own repositories, so it may be reused and adapted here: page structure, `config.js` rules, data cache, sync queue, hidden-tab mechanism, test layout and the code behind them.
+  - Mark each adapted file with a line "Adapted from yquake2-browser web/<file>" (or the `DL:` path), and license it like the rest of this repo (MIT).
+  - This covers only that port code. Do **not** copy anything from the upstream engines (Yamagi Quake II, Doom Legacy) or other third-party code in those repos.
+  - `YQ:scripts/setup-emsdk.sh` comes from vnet's MIT script.
 
 **D12. Determinism between browser and native builds.**
 - **The simulation is fixed point:** `fixedpt` is int32 24.8 (`src/utils/fixedpt.h:16-17`), positions and velocities are fixed point (`src/utils/vec.h:37-40`), the RNG is a uint32 LCG (`src/utils/random.c:20-23`), and serialisation uses explicit widths. Wasm is little-endian and does not contract floating-point multiply-adds, so a wasm build should agree with x86_64 native.
@@ -205,7 +207,7 @@ Status: **revision 1 (14 Dec 2026), nothing implemented yet.** This file is the 
 
 **D13. Page design.**
 - The page (landing, data download progress, room panel, errors) gets its own look that fits OpenOMF and One Must Fall: dark steel and red, the arcade fighting-game feel. The look should be a choice, not a stock template.
-- Follow `YQ:` and `DL:` for structure only. The canvas keeps the game's 320×200 aspect ratio with integer or "fit" scaling (the game's own scalers still apply).
+- The page's structure and code may come from `YQ:` and `DL:` (D11); its look is OpenOMF's own. The canvas keeps the game's 320×200 aspect ratio with integer or "fit" scaling (the game's own scalers still apply).
 
 ---
 
@@ -399,7 +401,6 @@ Each commit was verified with a native Debug build (GCC, `-Werror`) and `openomf
 
 ## 8. Open questions
 
-1. **Data licence (D8):** is the freeware status plus upstream's own redistribution enough to serve the asset files from the deployed site, or should the omf2097.com maintainers be asked first?
-2. **Page code reuse (D11):** write fresh under MIT (the default), or will you relicense your own `YQ:`/`DL:` page code as MIT for this repo?
-3. **D2's single path (ENet on vnet for direct IP play as well)** changes native networking under the hood. Accept it, or keep the OS sockets for direct play and the lobby (more code in `enet_vnet.c`)?
-4. **Relay deployment:** the same unadvertised relay as for the other ports (configured in `config.js`), or a separate one?
+Answered on 14 Dec 2026 (section 0): serving the data (D8), reusing the `YQ:`/`DL:` port code (D11), and native ENet over vnet (D2). Still open:
+
+1. **Relay deployment:** the same unadvertised relay as for the other ports (configured in `config.js`), or a separate one?
