@@ -19,7 +19,7 @@ uniform usampler2D remaps;
 uniform uint framebuffer_options;
 
 // for info about these options, see renderer_framebuffer_options in video/enums.h
-bool FBUFOPT_CREDITS = (framebuffer_options & 0x01u) != 0u;
+#define FBUFOPT_CREDITS ((framebuffer_options & 0x01u) != 0u)
 
 // Out
 layout (location = 0) out vec4 color;
@@ -35,7 +35,7 @@ int brightness(int index) {
 }
 
 void main() {
-    vec4 texel = textureLod(framebuffer, tex_coord, 0);
+    vec4 texel = textureLod(framebuffer, tex_coord, 0.0);
     int idx = int(texel.r * 1023.0 + 0.5);
     int remap_enc = int(texel.g * 255.0);
     int translucent = int(texel.b * 1023.0 + 0.5);

@@ -1,5 +1,6 @@
 #include "video/renderers/opengl3/helpers/vbo.h"
 #include "video/renderers/opengl3/helpers/bindings.h"
+#include <stddef.h>
 
 GLuint vbo_create(GLsizeiptr size) {
     GLuint id;
