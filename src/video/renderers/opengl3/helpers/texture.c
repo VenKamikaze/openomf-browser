@@ -1,5 +1,6 @@
 #include "video/renderers/opengl3/helpers/texture.h"
 #include "video/renderers/opengl3/helpers/bindings.h"
+#include <stddef.h>
 
 GLuint texture_create(GLuint tex_unit, GLsizei w, GLsizei h, GLint internal_format, GLenum format, GLenum type,
                       GLenum filtering) {
