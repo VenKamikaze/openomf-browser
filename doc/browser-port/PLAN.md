@@ -1,6 +1,6 @@
 # Browser port and vnet networking: work plan
 
-Status: **revision 2 (14 Dec 2026), nothing implemented yet.** Revision 2 records the user's answers to revision 1's open questions (section 0, items 4-6). This file is the hand-off for the chunks below. Each chunk is meant to be finished, reviewed and fixed in one session, the way the Yamagi Quake II and Doom Legacy browser ports were done.
+Status: **revision 2 (14 Dec 2026), nothing implemented yet.** Revision 2 records the user's answers to revision 1's open questions (section 0, items 4-7). This file is the hand-off for the chunks below. Each chunk is meant to be finished, reviewed and fixed in one session, the way the Yamagi Quake II and Doom Legacy browser ports were done.
 
 **Repos and pins**
 
@@ -32,6 +32,7 @@ Status: **revision 2 (14 Dec 2026), nothing implemented yet.** Revision 2 record
 4. **The freeware game data may be served from the deployed site** (D8).
 5. **The browser and vnet code in `YQ:` and `DL:` may be reused.** The user contributed it to their own repositories, so it may be adapted here (D11).
 6. **Native OpenOMF also runs ENet over vnet in this port,** for direct IP play and the lobby as well as for rooms (D2). There is no OS-socket fallback path.
+7. **The relay is the same unadvertised vnet relay the other ports use.** No relay is hardcoded: the deployment's `web/config.js` names it, and native players set `net_relay_udp` (D9). The deploy guide (C7) covers adding this site's origin to the relay's `-origins` list rather than running a new relay.
 
 ---
 
@@ -401,6 +402,4 @@ Each commit was verified with a native Debug build (GCC, `-Werror`) and `openomf
 
 ## 8. Open questions
 
-Answered on 14 Dec 2026 (section 0): serving the data (D8), reusing the `YQ:`/`DL:` port code (D11), and native ENet over vnet (D2). Still open:
-
-1. **Relay deployment:** the same unadvertised relay as for the other ports (configured in `config.js`), or a separate one?
+None. Revision 1's questions were answered on 14 Dec 2026 (section 0, items 4-7): serving the data (D8), reusing the `YQ:`/`DL:` port code (D11), native ENet over vnet (D2), and the relay (the same unadvertised relay as the other ports). New questions found during a chunk go here.
