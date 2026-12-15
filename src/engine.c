@@ -290,13 +290,9 @@ static bool engine_snapshot_frame(engine_loop *l) {
 // The time the frame advances the game by: the clock's, or one static tick
 // with --snapshot.
 static uint64_t engine_frame_dt(engine_loop *l) {
-    if(l->init_flags->snapshot_count > 0) {
-        return STATIC_TICKS;
-    }
-    uint64_t now = time_ms();
-    uint64_t frame_dt = now - l->frame_start;
-    l->frame_start = now;
-    return frame_dt;
+    uint64_t frame_dt = time_ms() - l->frame_start;
+    l->frame_start = time_ms();
+    return l->init_flags->snapshot_count > 0 ? STATIC_TICKS : frame_dt;
 }
 
 // Runs one frame: events, the ticks that are due, rendering. Returns false
@@ -507,7 +503,8 @@ static bool engine_frame(engine_loop *l) {
     } while(tick_limit-- && (has_dynamic || has_static));
 
     // Do the actual video rendering jobs
-    if(enable_screen_updates) {
+    // (--snapshot draws every frame, so that a hidden window cannot skip one)
+    if(enable_screen_updates || l->init_flags->snapshot_count > 0) {
         video_render_prepare(game_state_get_framebuffer_options(l->gs));
         game_state_render(l->gs);
         if(l->gs->debugger_render) {

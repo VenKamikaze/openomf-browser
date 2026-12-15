@@ -6,8 +6,9 @@
 // browser shortcut, so this runs a headed Chromium in Xvfb and presses keys with xdotool, as a keyboard would:
 //   - the button under the picture makes the stage full screen, and the page locks Escape;
 //   - a press of Escape goes to the game (the intro gives way to the main menu) and the stage stays full screen;
-//   - holding Escape leaves full screen, as the browser says, and the lock ends with it;
-//   - after that, Escape is the browser's again: full screen from the button, then left by the button.
+//   - holding Escape leaves full screen, as the browser says, and the page's lock ends with it (window.omfEscapeLocked,
+//     which the page clears as full screen ends; the browser's own lock state cannot be read);
+//   - full screen again from the button locks Escape again, and the button leaves it.
 //
 //   xvfb-run -a -s "-screen 0 1280x800x24" node tests/web/fullscreen.js     (after scripts/build-wasm.sh; needs xdotool)
 //

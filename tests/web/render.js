@@ -7,15 +7,18 @@
 //     (tests/render/native-snapshots.sh), at the same frames, in a 640x480 picture, with each scaler (none, bilinear,
 //     CRT);
 //   - with no scaler the title screen and the menu are equal, pixel for pixel. The fight's frames are too, except for
-//     under 0.25% of their pixels (768; at most 572 seen), where two GPUs may decide differently:
+//     under 0.25% of their pixels (768; at most 572 seen), in thin shapes, where two GPUs may decide differently:
 //       - a fading sprite (the FIGHT and YOU LOSE texts here) leaves out pixels by a noise of tan() of the row
 //         (shaders/palette.frag), and tan() of large arguments differs a little between GPUs: a row of the sprite is
 //         drawn in one picture and not in the other;
 //       - a shadow's coverage is four samples of a squashed sprite (palette.frag), and a sample right on a texel's edge
 //         may fall either way: a pixel at a shadow's edge is a shade darker or lighter.
-//     A wrongly coloured robot or a missing shadow is thousands of pixels;
-//   - with bilinear and CRT, no channel differs by more than 1 (float rounding), except within 4 pixels of a pixel
-//     that differs in the same frame with no scaler;
+//     So every patch of touching differing pixels must be at most 3 pixels tall (one row of the 320x200 picture, or
+//     one pixel of it, is 2 or 3 rows at 640x480): a missing or wrongly coloured object, even a spark or a digit,
+//     is taller than that;
+//   - with bilinear and CRT, no channel differs by more than 1 (float rounding), except within 3 pixels (one pixel of
+//     the 320x200 picture, which the scalers blend with its neighbours) of a pixel that differs in the same frame with
+//     no scaler;
 //   - the CRT scaler shows scanlines (about every other row of the picture darker than with no scaler), and bilinear
 //     does not;
 //   - a browser whose WebGL 2 cannot draw into float textures (EXT_color_buffer_float), or that has no WebGL 2, gets a
@@ -63,25 +66,43 @@ const at = (img, x, y) => { const i = (y * img.width + x) * 4; return [img.data[
 const maxDiff = (a, b) => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2]));
 const FIGHT_LIMIT = W * H / 400;                    // 0.25% of the frame (see the top)
 
-// No scaler: the differing pixels (indices).
+// No scaler: the differing pixels (indices), and the height of the tallest patch of touching ones (8-connected).
 function compareExact(nat, web) {
-  const differ = [];
+  const differ = [], mask = new Uint8Array(W * H);
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
-      if (maxDiff(at(nat, x, y), at(web, x, y)) !== 0) { differ.push(y * W + x); }
+      if (maxDiff(at(nat, x, y), at(web, x, y)) !== 0) { differ.push(y * W + x); mask[y * W + x] = 1; }
     }
   }
-  return differ;
+  let tallest = 0;
+  for (const start of differ) {
+    if (mask[start] !== 1) { continue; }
+    mask[start] = 2;
+    const stack = [start];
+    let top = H, bottom = -1;
+    while (stack.length) {
+      const p = stack.pop(), px = p % W, py = (p - px) / W;
+      top = Math.min(top, py); bottom = Math.max(bottom, py);
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = px + dx, ny = py + dy, q = ny * W + nx;
+          if (nx >= 0 && nx < W && ny >= 0 && ny < H && mask[q] === 1) { mask[q] = 2; stack.push(q); }
+        }
+      }
+    }
+    tallest = Math.max(tallest, bottom - top + 1);
+  }
+  return { differ, tallest };
 }
 
-// Bilinear, CRT: the pixels that differ by more than 1 in a channel, and those of them more than 4 pixels from a
+// Bilinear, CRT: the pixels that differ by more than 1 in a channel, and those of them more than 3 pixels from a
 // differing pixel of the same frame with no scaler.
 function compareScaled(nat, web, noneDiffer) {
   const mask = new Uint8Array(W * H);
   for (const p of noneDiffer) {
     const px = p % W, py = (p - px) / W;
-    for (let y = Math.max(0, py - 4); y <= Math.min(H - 1, py + 4); y++) {
-      for (let x = Math.max(0, px - 4); x <= Math.min(W - 1, px + 4); x++) { mask[y * W + x] = 1; }
+    for (let y = Math.max(0, py - 3); y <= Math.min(H - 1, py + 3); y++) {
+      for (let x = Math.max(0, px - 3); x <= Math.min(W - 1, px + 3); x++) { mask[y * W + x] = 1; }
     }
   }
   let big = 0, unexplained = 0;
@@ -118,7 +139,7 @@ function nativeSnapshots(work, c, scaling) {
   const args = [path.join(repo, 'tests', 'render', 'native-snapshots.sh'), NATIVE, out, String(scaling)];
   if (c.rec) { args.push('--play', REC); }
   c.frames.forEach((f) => args.push('--snapshot', String(f)));
-  const r = spawnSync('bash', args, { encoding: 'utf8', timeout: 180000 });
+  const r = spawnSync('bash', args, { encoding: 'utf8', timeout: 240000 });     // the script stops the game itself after 150 s
   if (r.status !== 0) { throw new Error('native snapshots failed: ' + (r.stderr || r.error)); }
   const shots = {};
   for (const f of c.frames) {
@@ -204,13 +225,13 @@ async function main() {
           if (!check(n.width === W && n.height === H && b.width === W && b.height === H, what + ': both are ' + W + 'x' + H,
             n.width + 'x' + n.height + ' / ' + b.width + 'x' + b.height)) { continue; }
           if (scaling === 0) {
-            const differ = compareExact(n, b);
+            const { differ, tallest } = compareExact(n, b);
             none[f] = { nat: n, web: b, differ: differ };
             if (c.exact) {
               check(differ.length === 0, what + ': equal, pixel for pixel', differ.length + ' pixels differ');
             } else {
-              check(differ.length <= FIGHT_LIMIT, what + ': equal but for fading-sprite and shadow-edge pixels',
-                differ.length + ' differ, ' + (100 * differ.length / (W * H)).toFixed(2) + '%');
+              check(differ.length <= FIGHT_LIMIT && tallest <= 3, what + ': equal but for fading-sprite rows and shadow-edge pixels',
+                differ.length + ' differ, ' + (100 * differ.length / (W * H)).toFixed(2) + '%, tallest patch ' + tallest + ' rows');
             }
           } else {
             const r = compareScaled(n, b, none[f] ? none[f].differ : []);

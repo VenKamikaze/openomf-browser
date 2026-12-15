@@ -8,9 +8,11 @@
 #   tests/render/native-snapshots.sh NATIVE_BUILD OUT_DIR SCALING_MODE [game arguments ...]
 #
 #   NATIVE_BUILD   a native build directory (its openomf, resources/ and shaders/)
-#   OUT_DIR        made afresh; the run's config, state and log are kept in it
+#   OUT_DIR        made afresh; the run's config, state and log are kept in it. It must not exist yet, or be one this
+#                  script made before (it holds .native-snapshots), so that a wrong path is never deleted
 #   SCALING_MODE   0 none, 1 bilinear, 2 CRT
 #   ASSETS_ZIP     the game data (default: build-web/site/openomf-assets.zip, which scripts/build-wasm.sh puts there)
+#   TIMEOUT        seconds the game may run (default 150)
 #
 # Needs xvfb-run and unzip.
 set -euo pipefail
@@ -23,8 +25,13 @@ for f in "$build/openomf" "$build/resources" "$build/shaders" "$zip"; do
 	[ -e "$f" ] || { echo "native-snapshots.sh: $f not found" >&2; exit 1; }
 done
 
-rm -rf "$out"
+if [ -z "$out" ]; then echo "native-snapshots.sh: OUT_DIR is empty" >&2; exit 2; fi
+if [ -e "$out" ]; then
+	[ -f "$out/.native-snapshots" ] || { echo "native-snapshots.sh: $out exists and was not made by this script" >&2; exit 2; }
+	rm -rf "$out"
+fi
 mkdir -p "$out/res/resources" "$out/config" "$out/state"
+touch "$out/.native-snapshots"
 # the resources the build packages (openomf.bk, languages, gamecontrollerdb.txt), the game data, the build's shaders
 cp -r "$build/resources/." "$out/res/resources/"
 unzip -q -j -o "$zip" 'OMF2097/*' -d "$out/res/resources"
@@ -35,7 +42,7 @@ printf '%s\n' screen_w=640 screen_h=480 fs_mode=0 vsync=false aspect=0 fb_scale=
 status=0
 OPENOMF_RESOURCE_PATH="$out/res" OPENOMF_CONFIG_PATH="$out/config" OPENOMF_STATE_PATH="$out/state" \
 	SDL_AUDIODRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1 \
-	xvfb-run -a -s "-screen 0 1024x768x24" "$build/openomf" "$@" > "$out/run.log" 2>&1 || status=$?
+	xvfb-run -a -s "-screen 0 1024x768x24" timeout "${TIMEOUT:-150}" "$build/openomf" "$@" > "$out/run.log" 2>&1 || status=$?
 if [ "$status" != 0 ]; then
 	echo "native-snapshots.sh: openomf exited with status $status (log: $out/run.log)" >&2
 	exit 1

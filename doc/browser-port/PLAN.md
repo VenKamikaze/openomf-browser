@@ -299,8 +299,8 @@ Status: **revision 2 (14 Dec 2026); C1, C2 and C3 done (see their implementation
 
 - **Implementation notes (done 15 Dec 2026):**
   - **Result:** the browser's pictures equal native llvmpipe's. `tests/web/render.js` (98 checks) takes the title screen, the main menu and six frames of `testing/recs/crystal-shirro.rec` in the browser and natively (`tests/render/native-snapshots.sh`, Xvfb, 640x480), with each scaler:
-    - With no scaler, the title screen and the menu are equal pixel for pixel, and so are four of the six fight frames. The other two differ in 572 and 172 pixels (0.19% and 0.06%); the test allows 0.25%.
-    - With bilinear and CRT, every channel is within 1/255, except next to those pixels.
+    - With no scaler, the title screen and the menu are equal pixel for pixel, and so are four of the six fight frames. The other two differ in 572 and 172 pixels (0.19% and 0.06%), in patches at most 2 rows tall; the test allows 0.25%, in patches at most 3 rows tall.
+    - With bilinear and CRT, every channel is within 1/255, except within 3 pixels of those pixels.
     - CRT shows scanlines in both builds (half of the lit rows darker); bilinear does not.
     - A browser without `EXT_color_buffer_float`, or without WebGL 2, gets a plain message on the page and no `alert()`.
   - **Failure proof:** a browser build with C2's remap rounding reverted to the old truncation fails the test (title screen: 9 746 pixels differ).
@@ -309,7 +309,7 @@ Status: **revision 2 (14 Dec 2026); C1, C2 and C3 done (see their implementation
   - **The two differing frames are GPU precision, not the port:**
     - A fading sprite (the FIGHT and YOU LOSE texts) leaves out pixels by `palette.frag`'s `noise()`, a `tan()` of the row. `tan()` of large arguments differs between GPUs, so a row of the text is drawn in one picture and not the other.
     - At one shadow's edge, the four coverage samples of the squashed sprite fall on a texel edge, giving a shade darker or lighter.
-    - A neighbourhood-colour rule could not describe these (the fading text is translucent, so its pixels are blends), so the rule is a pixel count. A wrongly coloured robot or a missing shadow is thousands of pixels.
+    - A neighbourhood-colour rule could not describe these (the fading text is translucent, so its pixels are blends). The rule is a pixel count plus a shape: rows of a sprite or single pixels, never a patch taller than 3 rows.
   - **`--snapshot <frame>` (new option; deviation from "fixed ticks"):**
     - Up to 16 frames, counted from the first frame, the start countdown's included. Each frame advances the game by exactly one static tick (10 ms) instead of by the clock.
     - The global and the game-state random generators are seeded with 0. `game_state.c` seeds `gs->rand` from `time()` on its own, which made arena hazards (the lightning) differ between runs.
@@ -326,6 +326,17 @@ Status: **revision 2 (14 Dec 2026); C1, C2 and C3 done (see their implementation
     - `tests/web/fullscreen.js` (13 checks; stable over 5 runs) uses real key presses: headed Chromium under `xvfb-run`, keys by `xdotool` (installed with apt for this). Keys that Playwright sends through DevTools never trigger the browser's own Escape, with or without the lock, so they cannot test this.
     - Failure proof: the page without the lock fails 5 checks (Escape left full screen and never reached the game).
     - The same change fits `YQ:` and `DL:`.
+  - **Review (independent reviewer, then fixes):** no correctness bugs. The reviewer reran every suite and rebuilt HEAD with the old `object_array.c`; 14 fight frames came out byte-identical. Points fixed:
+    - **Tolerance:** 768 pixels anywhere could hide a small wrong object. Now every patch of touching differing pixels must also be at most 3 rows tall (the real ones are 2), and the scaled frames' margin is 3 pixels instead of 4. A 6x6 fault the old rule passed now fails.
+    - **Snapshot frames:** they always render, so a hidden window cannot skip or misname one.
+    - **Network games:** `--snapshot` is refused with `--listen`, `--connect` and `--lobby`.
+    - **Clock:** the native clock reads are exactly as before (two reads), and snapshot mode keeps the cursor's auto-hide clock running.
+    - **`native-snapshots.sh`:** it deletes only a folder it made (a `.native-snapshots` marker), refuses an empty path, and stops the game itself inside `xvfb-run` after `TIMEOUT` seconds, so a timeout leaves no Xvfb behind.
+    - **`fullscreen.js`:** its header claims only what it checks.
+  - **Left as they are:**
+    - Only `EXT_color_buffer_float` is accepted. `EXT_color_buffer_half_float` alone would also do for the target, but the float read-back of the HAR screencaps needs checking there; that mostly concerns mobile, which is out of scope (C6).
+    - The render test has no credits frame; no input-free path reaches it. Remaps and translucency are covered by the fight frames.
+    - F1 on a snapshot frame replaces that picture with a screenshot.
   - **Small:** the page has an empty inline icon, so browsers do not request a missing `/favicon.ico` (a 404 in the console). `tests/tools/png.js` decodes the game's PNGs in Node, so the comparison involves no browser colour handling.
 
 ### C4. ENet over vnet, rooms in the game (native first) (advanced)

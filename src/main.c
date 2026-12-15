@@ -233,6 +233,10 @@ int main(int argc, char *argv[]) {
         init_flags.speed = speed->ival[0];
     }
 
+    if(snapshot->count > 0 && init_flags.net_mode != NET_MODE_NONE) {
+        fprintf(stderr, "--snapshot runs the game on fixed time steps: it cannot be used with a network game\n");
+        goto close;
+    }
     for(int i = 0; i < snapshot->count; i++) {
         if(snapshot->ival[i] < 1) {
             fprintf(stderr, "Invalid --snapshot frame %d\n", snapshot->ival[i]);
