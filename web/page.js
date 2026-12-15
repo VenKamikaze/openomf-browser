@@ -18,6 +18,7 @@
 //   window.omfState  loading, ready, running, ended, error
 //   window.omfOut, omfErr   the game's output lines; window.omfExit {code}; window.omfSyncs (IndexedDB writes done)
 //   window.omfMessages  the game's error message boxes (err_msgbox)
+//   window.omfEscapeLocked  true while full screen holds Escape for the game (Keyboard Lock)
 //   window.omfData   { fromCache, kept, files } of the game data as it was loaded
 //   window.omfTest   FS, audioState, start(), readFile, writeFile, listFiles, syncNow
 (function () {
@@ -352,17 +353,30 @@
   });
 
   // ---- Full screen ------------------------------------------------------------------------------------------
-  // The stage (the picture) alone on the screen, by the button under it, F11 or Alt+Enter. Escape (the browser's)
-  // leaves it.
+  // The stage (the picture) alone on the screen, by the button under it, F11 or Alt+Enter, which also leave it.
+  // Escape is the game's (back, in every menu), and a browser leaves full screen on it before the page sees the key.
+  // Where the browser has the Keyboard Lock API (Chrome, Edge, Opera), the page locks Escape while the stage is full
+  // screen: a press goes to the game, and holding Escape leaves full screen (the browser says so when it starts).
+  // Firefox and Safari have no such API: there Escape still leaves full screen.
+  function lockEscape() {
+    if (!navigator.keyboard || !navigator.keyboard.lock) { return; }
+    navigator.keyboard.lock(['Escape']).then(function () { window.omfEscapeLocked = true; },
+      function (e) { console.info('Escape stays the browser\'s in full screen: ' + describe(e)); });
+  }
   function toggleFullscreen() {
     if (document.fullscreenElement) { document.exitFullscreen().catch(function () {}); return; }
     if (!stageEl.requestFullscreen) { return; }
-    stageEl.requestFullscreen({ navigationUI: 'hide' }).then(function () { canvas.focus(); },
+    stageEl.requestFullscreen({ navigationUI: 'hide' }).then(function () { lockEscape(); canvas.focus(); },
       function (e) { console.warn('full screen refused:', describe(e)); });
   }
   fullscreenBtn.addEventListener('click', function () { toggleFullscreen(); canvas.focus(); });
   document.addEventListener('fullscreenchange', function () {
     fullscreenBtn.textContent = document.fullscreenElement ? 'Leave full screen (F11)' : 'Full screen (F11)';
+    if (!document.fullscreenElement) {
+      // the browser drops the lock as full screen ends; say so for the tests, and unlock in case one does not
+      window.omfEscapeLocked = false;
+      if (navigator.keyboard && navigator.keyboard.unlock) { navigator.keyboard.unlock(); }
+    }
   });
   // SDL reads the canvas's CSS size again only on a window resize, which does not come when the stage alone changes
   // size (full screen in an already full-screen browser, a layout change): send one then.
