@@ -134,8 +134,8 @@ scripts/package-release.sh             # build/dist/openomf-browser-site-VERSION
 step's log in `build/test-all/`:
 
 ```bash
-scripts/test-all.sh                    # everything: about 45 minutes on 4 cores
-scripts/test-all.sh --skip-slow        # without the three long network fights: about 20 minutes
+scripts/test-all.sh                    # everything: about 25 minutes on 4 cores, once built
+scripts/test-all.sh --skip-slow        # without the three long network fights: about 10 minutes
 scripts/test-all.sh --only 'unit|rectests|determinism'     # by name (--list shows them)
 scripts/test-all.sh --skip-browser     # no Chromium: the native steps and determinism
 ```

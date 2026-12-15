@@ -8,8 +8,8 @@
 # skipped (nothing ran). Each step's output goes
 # to build/test-all/NAME.log (the end of a failed step's log is printed).
 #
-#   scripts/test-all.sh                   # build what is needed, then everything (about 45 minutes on 4 cores)
-#   scripts/test-all.sh --skip-slow       # leave out the network fights (net-room, net-ip, web-netplay: about 20 minutes)
+#   scripts/test-all.sh                   # build what is needed, then everything (about 25 minutes on 4 cores, once built)
+#   scripts/test-all.sh --skip-slow       # leave out the network fights (net-room, net-ip, web-netplay: about 10 minutes)
 #   scripts/test-all.sh --skip-browser    # no Chromium: leaves out web-* and deploy-* (the native steps and determinism run)
 #   scripts/test-all.sh --no-build        # use the existing builds (otherwise the build scripts run first; they are
 #                                         # incremental, and need the toolchains: building.md, setup-emsdk.sh)

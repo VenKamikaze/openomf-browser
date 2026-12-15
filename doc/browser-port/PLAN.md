@@ -547,6 +547,17 @@ Status: **revision 2 (14 Dec 2026); C1 to C7 done (see their implementation note
     - Right after the fight, with both pages open: the relay's `/stats` must show data forwarded and no drops (`rate_limited`, `ws_queue_drops`, `wt_datagram_drops`, `wt_rx_queue_drops`). Read later, once the pages have closed, the WebTransport counters sometimes counted datagrams still on their way to a closed page.
     - Behind the proxy, a forged `X-Forwarded-For` must not reach the relay: 33 WebSockets with 33 forged addresses, and the 33rd is over the relay's per-address cap of pending WebSockets. A negative control, the relay reached directly with `-trust-forwarded-for`, answers 101 to all 33.
     - Afterwards: the relay's log (every room closed again), its limits over the whole run, the server's error log, and leftover processes.
+  - **Acceptance (15 Dec 2026):** a fresh clone of this branch, with emsdk and SDL 2 reused from another checkout (`EMSDK_DIR`, `SDL2_DIR`; the wasm libraries and the game data fetched and built afresh), ran `scripts/test-all.sh`: **21 of 21 steps passed** in 24 minutes, on 4 cores, with the builds already made. That covers the builds, both unit suites (298 and 294 tests), the rectests, determinism (70 of 70), both native fights, the six browser suites, and the deploy check behind the static server, Apache, nginx and Caddy (45 of 45 browser checks each).
+  - **Review** (independent, after the first commit): its findings are fixed:
+    - the rectests step passed when a game crashed;
+    - the stale-build check died silently of SIGPIPE, and missed ENet, vnet and the site's own game files;
+    - the clone command named the default branch, which has no port;
+    - nginx could not get its first certificate, and lacked IPv6;
+    - `-udp ''`, and `-trust-forwarded-for` on a relay reached directly;
+    - ETags of two builds of one commit (unpack with `--touch`);
+    - the licence paths ignored `EMSDK_DIR`/`SDL2_DIR` (which the fresh clone then hit);
+    - the room-full message, and smaller points.
+    - A test that a forged `X-Forwarded-For` does not reach the relay was added; with the relay reached directly, a negative control showed that the check fails as it should.
   - **Found by the deployment test:**
     - Caddy 2.6's `encode` does not compress `application/wasm` or `application/octet-stream` by default, so the guide's Caddyfile now has a `match` list. Caddy sends no `Content-Type` at all for `.data`, so the Caddyfile names one (`@data`) and the list then covers it.
     - Caddy's HTTP→HTTPS redirect always names port 443. That is right on a real server; the test accepts it.
