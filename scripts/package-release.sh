@@ -66,6 +66,17 @@ while [ $# -gt 0 ]; do
 done
 
 die() { echo "package-release.sh: $*" >&2; exit 1; }
+# not_stale FILE HOW: the build FILE must be as new as every source it is built from (a stale build would pack old
+# code under the current commit's name). -print -quit: no pipe, so no SIGPIPE under pipefail.
+not_stale() {
+	local newer
+	# only what goes into the build: a newer file the build does not use (vnet's Go relay, a README) would otherwise
+	# ask for a rebuild that never touches FILE
+	newer="$(cd "$root" && find src ext/enet/*.c ext/enet/include ext/enet-vnet ext/vnet/src ext/vnet/include \
+		cmake-scripts CMakeLists.txt shaders resources/openomf.bk resources/*.TXT resources/gamecontrollerdb/gamecontrollerdb.txt \
+		-type f -newer "$1" -print -quit)"
+	[ -z "$newer" ] || die "$newer is newer than $1: run $2 again"
+}
 for tool in tar gzip sha256sum find sort install unzip node cmp od; do command -v "$tool" > /dev/null || die "$tool not found"; done
 tar --version 2> /dev/null | grep -q 'GNU tar' || die "GNU tar is needed (--sort, --mtime, --owner)"
 
@@ -200,6 +211,7 @@ if [ "$want_site" = 1 ]; then
 			*) die "$site_build/$rel is not part of the site (a file left there by hand?): remove it or rebuild" ;;
 		esac
 	done < <(find "$site_build" -mindepth 1 ! -type d | LC_ALL=C sort)
+	for f in openomf.js openomf.wasm openomf.data; do not_stale "$site_build/$f" scripts/build-wasm.sh; done
 	install -m 644 "$site_build/openomf.js" "$site_build/openomf.wasm" "$site_build/openomf.data" "$site/"
 	assets_ok "$site_build/openomf-assets.zip" || die "$site_build/openomf-assets.zip is not the pinned game data: run scripts/fetch-assets.sh"
 	install -m 644 "$site_build/openomf-assets.zip" "$site/"
@@ -207,14 +219,21 @@ if [ "$want_site" = 1 ]; then
 	install -m 644 "$root/LICENSE" "$site/LICENSE"
 	vendored_licences "$site/licenses"
 	# compiled into openomf.wasm from build-deps (scripts/fetch-deps.sh, setup-emsdk.sh)
-	licence "$site/licenses/SDL2.txt" "$deps/SDL2/LICENSE.txt"
+	# emsdk and SDL 2 may live elsewhere (EMSDK_DIR, SDL2_DIR of setup-emsdk.sh): env.sh says where
+	local_emsdk="$deps/emsdk"; local_sdl2="$deps/SDL2"
+	if [ -f "$deps/env.sh" ]; then
+		local_emsdk="$(set +u; . "$deps/env.sh" > /dev/null 2>&1; echo "${EMSDK:-$deps/emsdk}")"
+		local_sdl2="$(set +u; . "$deps/env.sh" > /dev/null 2>&1; p="${EMCC_LOCAL_PORTS:-}"; p="${p#*sdl2=}"; echo "${p%%,*}")"
+		[ -n "$local_sdl2" ] || local_sdl2="$deps/SDL2"
+	fi
+	licence "$site/licenses/SDL2.txt" "$local_sdl2/LICENSE.txt"
 	licence "$site/licenses/SDL2_mixer.txt" "$deps/src/SDL2_mixer/LICENSE.txt"
 	licence "$site/licenses/libxmp.txt" "$deps/src/libxmp/docs/COPYING"
 	licence "$site/licenses/libpng.txt" "$deps/src/libpng/LICENSE"
 	licence "$site/licenses/zlib.txt" "$deps/src/zlib/LICENSE"
 	licence "$site/licenses/libconfuse.txt" "$deps/src/libconfuse/LICENSE"
-	licence "$site/licenses/emscripten.txt" "$deps/emsdk/upstream/emscripten/LICENSE"
-	licence "$site/licenses/musl.txt" "$deps/emsdk/upstream/emscripten/system/lib/libc/musl/COPYRIGHT"
+	licence "$site/licenses/emscripten.txt" "$local_emsdk/upstream/emscripten/LICENSE"
+	licence "$site/licenses/musl.txt" "$local_emsdk/upstream/emscripten/system/lib/libc/musl/COPYRIGHT"
 
 	finish_dir "$site" "OpenOMF, browser port: static site" \
 		"built by: scripts/build-wasm.sh (Emscripten, CMake)" \
@@ -239,9 +258,7 @@ if [ "$want_native" = 1 ]; then
 		*) die "$native_build/openomf: not an x86_64 or aarch64 executable" ;;
 	esac
 	[ "$(head -c 4 "$native_build/openomf" | od -An -tx1 | tr -d ' \n')" = 7f454c46 ] || die "$native_build/openomf is not a Linux (ELF) executable"
-	# the build must be as new as the sources it was built from (a stale build would pack old code)
-	newer="$(cd "$root" && find src ext/enet-vnet cmake-scripts CMakeLists.txt -type f -newer "$native_build/openomf" | head -1)"
-	[ -z "$newer" ] || die "$newer is newer than $native_build/openomf: run scripts/build-native.sh --release again"
+	not_stale "$native_build/openomf" "scripts/build-native.sh --release"
 
 	assets="$deps/assets/openomf-assets.zip"
 	assets_ok "$assets" || assets="$site_build/openomf-assets.zip"
@@ -284,7 +301,8 @@ Run it from this directory (it finds resources/ and shaders/ beside itself):
 
     ./openomf
 
-Settings, saves and recordings go to ~/.local/share/OpenOMF/ (as any OpenOMF).
+Settings, saves and recordings go to ~/.local/share/OpenOMF/ (as any OpenOMF; XDG_CONFIG_HOME and
+XDG_STATE_HOME, when set, are used instead).
 
 Join a room on the relay of a site (the site's operator gives you the relay's host:port,
 the host of the game gives you the room code):
@@ -300,7 +318,7 @@ NETWORK PLAY > HOST A ROOM and CONNECT TO SERVER (type the code) in the game.
 Both sides should run the same version: a browser page and this game play each other
 reliably only when built from the same commit (MANIFEST.txt says which).
 
-It needs these system libraries (Arch: sdl2 sdl2_mixer libxmp libepoxy libpng libconfuse
+It needs these system libraries (MANIFEST.txt's "needs:" line has the exact list) (Arch: sdl2 sdl2_mixer libxmp libepoxy libpng libconfuse
 opusfile; Debian/Ubuntu: libsdl2-2.0-0 libsdl2-mixer-2.0-0 libxmp4 libepoxy0 libpng16-16
 libconfuse2 libopusfile0):
 

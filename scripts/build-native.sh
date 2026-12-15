@@ -45,8 +45,10 @@ dir="${BUILD_DIR:-$dir}"
 # UPnP and NAT-PMP port mapping (direct IP hosting behind a router; rooms need neither): on when the library is
 # installed (Arch: miniupnpc, libnatpmp), as upstream's default, off otherwise instead of failing the configure.
 have() { for d in /usr/include /usr/local/include; do [ -f "$d/$1" ] && return 0; done; return 1; }
-if have miniupnpc/miniupnpc.h; then args+=(-DUSE_MINIUPNPC=ON); else args+=(-DUSE_MINIUPNPC=OFF); fi
-if have natpmp.h; then args+=(-DUSE_NATPMP=ON); else args+=(-DUSE_NATPMP=OFF); fi
+# UPnP and NAT-PMP (port mapping for direct-IP hosting) where their headers are installed; never in the release
+# build, so the package needs the same libraries on every machine it is built on (rooms need neither)
+if [ "$kind" != release ] && have miniupnpc/miniupnpc.h; then args+=(-DUSE_MINIUPNPC=ON); else args+=(-DUSE_MINIUPNPC=OFF); fi
+if [ "$kind" != release ] && have natpmp.h; then args+=(-DUSE_NATPMP=ON); else args+=(-DUSE_NATPMP=OFF); fi
 
 command -v cmake > /dev/null || { echo "build-native.sh: cmake not found" >&2; exit 2; }
 if [ "$kind" != novnet ] && { [ ! -f "$root/ext/enet/include/enet/enet.h" ] || [ ! -f "$root/ext/vnet/CMakeLists.txt" ]; }; then

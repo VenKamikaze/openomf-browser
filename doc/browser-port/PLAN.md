@@ -1,6 +1,6 @@
 # Browser port and vnet networking: work plan
 
-Status: **revision 2 (14 Dec 2026); C1 to C6 done (see their implementation notes; C4's lobby check still needs a machine with open UDP), C7 not started.** Revision 2 records the user's answers to revision 1's open questions (section 0, items 4-7). This file is the hand-off for the chunks below. Each chunk is meant to be finished, reviewed and fixed in one session, the way the Yamagi Quake II and Doom Legacy browser ports were done.
+Status: **revision 2 (14 Dec 2026); C1 to C7 done (see their implementation notes; C4's lobby check still needs a machine with open UDP).** Revision 2 records the user's answers to revision 1's open questions (section 0, items 4-7). This file is the hand-off for the chunks below. Each chunk is meant to be finished, reviewed and fixed in one session, the way the Yamagi Quake II and Doom Legacy browser ports were done.
 
 **Repos and pins**
 
@@ -516,6 +516,41 @@ Status: **revision 2 (14 Dec 2026); C1 to C6 done (see their implementation note
   - `scripts/test-all.sh`: native tests, rectests, determinism, net end-to-end, Playwright.
   - The README section for the fork, as `YQ:README.md` has.
 - **Acceptance:** a fresh clone, `scripts/test-all.sh` green, and the deploy guide followed in a container (as `YQ:tests/deploy` does).
+- **Implementation notes (done 15 Dec 2026):**
+  - **Docs:**
+    - `doc/browser-port/README.md`: what it is, the documents, quick start, settled decisions, status, known limits, licence.
+    - `building.md`, `deploy.md`, `playing-online.md`, `data-hosting.md`, `code-facts.md`.
+    - The fork's section in the root `README.md`.
+    - The messages quoted in `playing-online.md` are the real texts of `web/page.js`, `web/data.js`, `net_vnet.c`'s `describe()` and the two menus. A room is not closed when its host leaves: vnet keeps it while anyone is in it, and closes it after 30 minutes idle.
+  - **`scripts/build-native.sh`:**
+    - Default: `build/`, Debug, vnet, tests and tools. `--release` builds `build-release/` (Release, vnet). `--no-vnet` builds `build-novnet/`.
+    - UPnP and NAT-PMP are on only when their headers are installed.
+  - **`scripts/package-release.sh`:**
+    - **Site package:** the page files, checked against CMake's `OMF_PAGE_FILES`; any other file in `web/` is refused. It holds the three build files and the pinned `openomf-assets.zip`, which is checked against `fetch-assets.sh`, and whose `config.js` must have `relay: ''` and `testMode: false`. Also `LICENSE`, `licenses/` (every bundled library), `MANIFEST.txt` and `SHA256SUMS`.
+    - **Native Linux package:** a Release `USE_VNET=ON` build, refused if it is older than the sources. `resources/` holds `openomf.bk`, the language files, `gamecontrollerdb.txt` and `OMF2097/*` from the pinned zip. Also `shaders/`, `README.txt`, the licences, and a manifest with the `NEEDED` libraries.
+    - Both tarballs are reproducible (byte-identical on a second run).
+  - **`scripts/test-all.sh`:**
+    - Adapted from `YQ:`: one line per step; exit 77 is a SKIP, never a PASS.
+    - Every step runs in its own process group, and a marker variable finds leftovers.
+    - It builds what is missing (native, no-vnet, release, relay, wasm, and `npm ci` in `tests/` when Playwright is not found), then runs the unit tests, the rectests, determinism, the native fights, the browser suites and the deployment test once per web server.
+    - Playwright 1.63.0 is pinned in `tests/package.json`.
+  - **`tests/deploy/check-deploy.sh` + `deploy.js`:**
+    - Follows `deploy.md`'s marked blocks with the packages: Python's static server, and Apache, nginx and Caddy with the guide's own configuration.
+    - TLS uses a self-signed certificate for `game.example.org` in Let's Encrypt's layout. The relay runs with the guide's `-wt` flags on the same certificate.
+    - Chromium maps the name to 127.0.0.1. `--ignore-certificate-errors-spki-list` covers HTTPS; WebTransport also needs `--webtransport-developer-mode`, because QUIC refuses a certificate that no known root issued.
+    - The browser part:
+      - the hooks do nothing on the deployed page;
+      - the data downloads through the site;
+      - a room is hosted and joined through the invite link, and both sides pick a pilot and a robot;
+      - the ping is checked, and its transport: WebTransport behind TLS, WebSocket for the static server;
+      - the packaged native game, from a fresh home directory, joins a third page's room and reaches "network peer is ready".
+    - Afterwards: the relay's `/stats`, the server's error log, and leftover processes.
+    - **Results (15 Dec 2026):** static, Apache, nginx and Caddy all pass (44 of 44 browser checks each).
+  - **Found by the deployment test:**
+    - Caddy 2.6's `encode` does not compress `application/wasm` or `application/octet-stream` by default, so the guide's Caddyfile now has a `match` list.
+    - Caddy's HTTP→HTTPS redirect always names port 443. That is right on a real server; the test accepts it.
+    - A Release build logs only to `openomf.log`, and the resource path line comes before the log file is opened (section 7). The test reads the file.
+    - `--version` exits with status 1 (section 7), so the guide's unpack block does not run it; the test checks its output separately.
 
 ### Not in this plan
 
@@ -599,6 +634,8 @@ Each commit was verified with a native Debug build (GCC, `-Werror`) and `openomf
   - `openomf --version` and `--help` exit with status 1 (`main.c`), so a script cannot tell them from a failure.
   - `log.c`'s `drop_log()` ignores its `threshold` argument and compares with the global level, so a target's own level
     (`log_add_file(..., LOG_INFO)`) never applies: with `--log-level DEBUG` the log file gets the debug lines too.
+  - With `XDG_CONFIG_HOME` or `XDG_STATE_HOME` set, `resource_paths.c` uses that directory itself, with no `OpenOMF`
+    subdirectory, so `openomf.conf` and the state files land directly in, for example, `~/.config`.
   - `resource_path_init()` logs the config, state and resource paths before `main()` opens the log file, and a Release
     build has no other log target, so its `openomf.log` never says where the game looked for its files.
 - From C3: the index buffer instead of `glMultiDrawArrays` (GL ES and WebGL have no multidraw; native output identical); `--snapshot` with the fixed seeds as a rendering-test aid; and the `texture_size` uniform that `none.frag` and `bilinear.frag` do not use, which makes `bind_uniform_2f` log an error at every start.

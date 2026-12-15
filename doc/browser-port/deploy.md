@@ -51,8 +51,13 @@ Never open the relay's own HTTP (8080) or stats (8081) ports to the world: they 
 ## 1. Build the release
 
 On your own computer (the browser build is WebAssembly and JavaScript, which runs the same everywhere; the native
-build is for Linux on the machine's architecture). From a clone made with `--recurse-submodules` (vnet and ENet
-are the submodules `ext/vnet` and `ext/enet`):
+build is for Linux on the machine's architecture). From a clone of the port's branch with its submodules (vnet and
+ENet are `ext/vnet` and `ext/enet`; the repository's default branch is upstream's code, without the port):
+
+```bash
+git clone --recurse-submodules -b claudeai https://github.com/VenKamikaze/openomf-browser.git
+cd openomf-browser
+```
 
 ```bash
 scripts/setup-emsdk.sh             # once: Emscripten 7.0.5 and CMake into build-deps/
@@ -102,11 +107,13 @@ scp build/dist/openomf-browser-site-VERSION.tar.gz you@game.example.org:/tmp/   
 <!-- check-deploy: unpack -->
 ```bash
 sudo install -d /var/www/openomf
-sudo tar -xzf /tmp/openomf-browser-site-VERSION.tar.gz --strip-components=1 -C /var/www/openomf
+sudo tar -xzf /tmp/openomf-browser-site-VERSION.tar.gz --strip-components=1 --touch -C /var/www/openomf
 cd /var/www/openomf && sha256sum -c SHA256SUMS
 ```
 
-`sha256sum -c` prints `OK` for every file. To update later, unpack the new version over the old one (or into a fresh
+`sha256sum -c` prints `OK` for every file. `--touch` gives the files the time of the unpacking: the package's own
+times are the commit's (so that it is reproducible), and two builds of the same commit would otherwise have equal
+times, so a changed file of the same size could get the same `ETag` and a browser a `304` for it. To update later, unpack the new version over the old one (or into a fresh
 directory and switch a symlink): the files must change together, because `openomf.js`, `openomf.wasm` and
 `openomf.data` of different builds do not start together (the page says "The game files could not be loaded" or
 "The game stopped", and a reload fixes it once all are new). Keep **your own `config.js`**: unpack to a scratch
@@ -140,7 +147,8 @@ The examples below serve it at the root.
   need it). A plain `http://` site works for a LAN: [Without TLS](#without-tls).
 - If you set a **Content-Security-Policy**: the page starts a worker from `ticker.js` (`worker-src 'self'`), loads its
   fonts from `fonts/` (`font-src 'self'`) and draws the arena backdrop on a canvas; WebAssembly needs
-  `'wasm-unsafe-eval'` in `script-src`. A full policy has not been tried: test yours.
+  `'wasm-unsafe-eval'` in `script-src`; and the relay must be in `connect-src` (`wss://HOST` and, for WebTransport,
+  `https://HOST`, when it is not the page's own host). A full policy has not been tried: test yours.
 
 ### Any static server will do: a local trial
 
@@ -158,8 +166,9 @@ a site. `tests/deploy/check-deploy.sh --server static` serves the package with e
 ### Caddy (TLS and certificates included)
 
 `/etc/caddy/Caddyfile`; Caddy gets and renews the certificate by itself, serves `.wasm` as `application/wasm`, and
-forwards `/vnet`. The `match` list is needed: Caddy's default list of types to compress leaves out `application/wasm`
-and `application/octet-stream` (the game and `openomf.data`). The first block turns **HTTP/3 off**: Caddy 2.6 and later serve HTTP/3 on UDP 443 by default, which
+forwards `/vnet`. The `match` list is needed: the default list of types to compress of Caddy 2.6 (Ubuntu 24.04's) leaves out
+`application/wasm` and `application/octet-stream` (the game and `openomf.data`); newer versions may compress `.wasm`
+anyway, and the list does no harm there. The first block turns **HTTP/3 off**: Caddy 2.6 and later serve HTTP/3 on UDP 443 by default, which
 is the port the relay's WebTransport needs on the same address (a relay started with `-wt :443` then fails with
 "address already in use", and the unit's `Restart=on-failure` loops). Leave that block out if the relay has no `-wt`
 or its own address (see [WebTransport](#webtransport-optional)); browsers lose nothing by the page coming over HTTP/2:
@@ -195,14 +204,17 @@ after an edit.
 
 ### nginx
 
-With a certificate from your CA (the `ssl_certificate` lines; certbot's `--nginx` or `--webroot` gets one), in
-`/etc/nginx/sites-available/openomf` (Debian, Ubuntu; enable it with a link in `sites-enabled/`) or a `server` block
-in `/etc/nginx/nginx.conf` (Arch):
+With a certificate from your CA (the `ssl_certificate` lines), in `/etc/nginx/sites-available/openomf` (Debian,
+Ubuntu; enable it with a link in `sites-enabled/`) or in `/etc/nginx/nginx.conf`'s `http` block (Arch). nginx refuses
+the whole file while the certificate files do not exist yet, so the first time put in only the first `server` block,
+reload, get the certificate (`sudo certbot certonly --webroot -w /var/www/openomf -d game.example.org`), then add the
+second block and reload again:
 
 <!-- check-deploy: nginx-site -->
 ```nginx
 server {
     listen 80;
+    listen [::]:80;
     server_name game.example.org;
     location /.well-known/acme-challenge/ { root /var/www/openomf; }
     location / { return 301 https://game.example.org$request_uri; }
@@ -210,6 +222,7 @@ server {
 
 server {
     listen 443 ssl;
+    listen [::]:443 ssl;
     server_name game.example.org;
     ssl_certificate     /etc/letsencrypt/live/game.example.org/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/game.example.org/privkey.pem;
@@ -308,7 +321,7 @@ certificate through the running Apache (`sudo pacman -S certbot`; with TCP 80 cl
 
 ```bash
 sudo certbot certonly --webroot -w /var/www/openomf -d game.example.org      # not run by the test
-sudo systemctl enable --now certbot-renew.timer      # the timer Arch's certbot package ships; `systemctl list-timers` shows it
+sudo systemctl enable --now certbot-renew.timer      # the timer Arch's certbot package ships (`systemctl list-unit-files 'certbot*'`)
 printf '#!/bin/sh\nsystemctl reload httpd\n' | sudo tee /etc/letsencrypt/renewal-hooks/deploy/httpd.sh && sudo chmod +x /etc/letsencrypt/renewal-hooks/deploy/httpd.sh
 ```
 
@@ -503,7 +516,8 @@ system objects to.
 
 What the flags do:
 
-- `-udp :7777`: native players (UDP). Leave it out (`-udp ''`) for a browsers-only relay.
+- `-udp :7777`: native players (UDP). For a browsers-only relay give `-udp ''`: leaving the flag out keeps the
+  default, `:7777`.
 - `-http 127.0.0.1:8080`: the WebSocket endpoint `/vnet` (and `/healthz`), on the loopback address: only the web
   server reaches it. `-trust-forwarded-for` makes the relay count players by the address the proxy saw (the proxy
   must set `X-Forwarded-For` itself, as the configurations above do; on a relay that is reachable directly, leave this
@@ -595,8 +609,9 @@ Then:
 ### Without TLS
 
 A plain `http://` site on a LAN works: serve the files over HTTP, set `relay: 'ws://game.example.org/vnet'` (or
-`ws://HOST:8080/vnet` straight to the relay, with `-http :8080` and `-origins HOST:PORT` of the page), and leave out
-WebTransport (a browser allows it only on secure pages). A page served over `https://` cannot open `ws://`. The data is
+`ws://HOST:8080/vnet` straight to the relay, with `-http :8080` and `-origins HOST:PORT` of the page, and then
+**without `-trust-forwarded-for`**: a client that reaches the relay directly could otherwise name any address in its
+own `X-Forwarded-For` and slip past the per-address limits), and leave out WebTransport (a browser allows it only on secure pages). A page served over `https://` cannot open `ws://`. The data is
 still kept by the page; "Copy invite link" selects the link instead of copying it (the clipboard needs a secure
 page), and the browser may drop the kept data under storage pressure (the page then downloads it again).
 
@@ -624,7 +639,7 @@ The first line joins a room, the second hosts one (the test runs the first, join
 ```
 
 `--relay` is `HOST:PORT` (not a URL) and applies to that run only; `net_relay_udp=HOST:PORT` in
-`~/.local/share/OpenOMF/openomf.conf` sets it for good, and the game's NETWORK PLAY menu then offers HOST A ROOM, and
+`~/.local/share/OpenOMF/openomf.conf` (or `$XDG_CONFIG_HOME/openomf.conf` when that is set) sets it for good, and the game's NETWORK PLAY menu then offers HOST A ROOM, and
 CONNECT TO SERVER takes a code. The package needs SDL2, SDL2_mixer, libxmp, libepoxy, libpng, libconfuse and opusfile
 from the system (its `README.txt` and `MANIFEST.txt` list them). It also plays by IP and in OpenOMF's lobby as OpenOMF
 does.
@@ -746,7 +761,9 @@ not installed is a SKIP, not a PASS):
   location replaced, from a small main configuration of the test's (Apache in Arch's layout, unprivileged, as `nobody`),
   over HTTPS with a self-signed certificate for `game.example.org` in Let's Encrypt's layout; checks the content types,
   compression, `no-cache` and the data's `max-age`, no `Cross-Origin-*` headers, no directory listing, the port-80
-  redirect where the guide has one, that the server holds no UDP socket (UDP 443 stays free), and the `wss://` proxy;
+  redirect where the guide has one, that the server holds no UDP socket (UDP 443 stays free), the `wss://` proxy, and
+  that a client's forged `X-Forwarded-For` does not reach the relay (33 WebSockets with 33 forged addresses: the 33rd
+  is over the relay's per-address cap, so all of them counted as the proxy's one address);
   and the relay runs with the guide's [WebTransport](#webtransport-optional) flags on the same certificate and the
   page's port number (UDP), so the pages fight over WebTransport through the real certificate files (Chromium is told
   to accept the self-signed certificate: `--ignore-certificate-errors-spki-list` and `--webtransport-developer-mode`,
@@ -766,5 +783,6 @@ Not checked, and the reason: a real domain and a real certificate from a CA (so 
 renewal hooks, the relay's certificate copy), systemd itself (the unit's flags are run by hand and its lines are only
 checked as text; the sandbox options are untried, as are `systemctl`, `install`/`useradd` and the `scp` line), Arch's
 own packages and default configuration files (the test's main configuration files only imitate them), QUIC through
-a real network, a browser other than Chromium, the native host line (only the join line runs), and a native player
+a real network, IPv6 (the nginx block's `listen [::]` lines are left out: the test listens on 127.0.0.1), a browser
+other than Chromium, the native host line (only the join line runs), and a native player
 on another machine. Run the [Check it](#6-check-it) steps on your own set-up.

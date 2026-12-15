@@ -36,7 +36,8 @@ the reference.
 ## Quick start
 
 ```bash
-git clone --recurse-submodules <this repository> openomf-browser && cd openomf-browser
+git clone --recurse-submodules -b claudeai https://github.com/VenKamikaze/openomf-browser.git
+cd openomf-browser                                  # the port's branch: the default branch is upstream's code
 scripts/setup-emsdk.sh && scripts/build-wasm.sh     # the browser build into build-web/site/ (game data included)
 scripts/serve-wasm.sh                               # http://127.0.0.1:8000/
 scripts/build-native.sh                             # the native Debug build, with vnet and the tests, into build/

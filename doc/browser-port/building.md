@@ -6,9 +6,9 @@ How to build the browser game, the native game with vnet and the relay, run them
 ## Clone
 
 ```bash
-git clone --recurse-submodules https://github.com/VenKamikaze/openomf-browser.git && cd openomf-browser
-git checkout claude/nifty-albattani-f166j0      # the port's branch, until it is merged
-git submodule update --init                    # ext/vnet (v0.5.0) and ext/enet (v1.3.18), if you cloned without them
+git clone --recurse-submodules -b claudeai https://github.com/VenKamikaze/openomf-browser.git
+cd openomf-browser       # claudeai is the port's branch: the default branch is upstream's code, without the port
+git submodule update --init      # ext/vnet (v0.5.0) and ext/enet (v1.3.18): only for a clone made without them
 ```
 
 ## What each build needs
@@ -77,7 +77,8 @@ scripts/build-native.sh --no-vnet      # build-novnet/: Debug, USE_VNET=OFF: ups
   ENet's socket layer, and `ext/vnet`. The game then plays by IP, in the lobby and in relay rooms, all over vnet.
   `USE_VNET=OFF` is exactly upstream's build.
 - UPnP and NAT-PMP port mapping are turned on when their libraries are installed (`miniupnpc`, `libnatpmp`), off
-  otherwise. Rooms need neither.
+  otherwise, and always off with `--release` (the package then needs the same libraries wherever it was built).
+  Rooms need neither.
 - More CMake arguments go after the options: `scripts/build-native.sh -DUSE_SANITIZERS=ON`. `BUILD_DIR=DIR` builds
   elsewhere; `CC=clang` chooses the compiler when a build directory is first configured. Upstream's own `BUILD.md`
   still applies (vcpkg, Windows, macOS: untested with vnet here).

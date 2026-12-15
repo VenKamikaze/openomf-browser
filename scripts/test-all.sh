@@ -4,7 +4,8 @@
 # One-shot runner for every test of the browser port: the native unit tests (with and without vnet), the rectests,
 # the determinism check between the browser and native builds, the native network fights, the browser suites in
 # tests/web and the deployment test tests/deploy (once per web server). Prints one line per step and a summary; exits
-# 0 only if every step that ran passed, 1 if any failed, 2 for a bad command line or set-up. Each step's output goes
+# 0 only if every step that ran passed, 1 if any failed, 2 for a bad command line or set-up, 77 if every step was
+# skipped (nothing ran). Each step's output goes
 # to build/test-all/NAME.log (the end of a failed step's log is printed).
 #
 #   scripts/test-all.sh                   # build what is needed, then everything (about 45 minutes on 4 cores)
@@ -85,7 +86,15 @@ rectests_run() {	# upstream's run_rectests.sh, with the game data unpacked next 
 	rm -rf "$res" && mkdir -p "$res/resources" || return 1
 	cp -r build/resources/. "$res/resources/" &&
 		unzip -q -j -o build-web/site/openomf-assets.zip 'OMF2097/*' -d "$res/resources" || return 1
-	OPENOMF_RESOURCE_PATH="$root/$res" ./run_rectests.sh build
+	# run_rectests.sh fails only on "REC Assertion Failed": a job whose game crashes or cannot start prints
+	# "job N : FAILED" and the script still exits 0, so every job must say PASS here
+	local out="build/test-all/rectests-output.txt" rc
+	OPENOMF_RESOURCE_PATH="$root/$res" ./run_rectests.sh build 2>&1 | tee "$out"; rc=${PIPESTATUS[0]}
+	[ "$rc" = 0 ] || return "$rc"
+	local pass fail
+	pass="$(grep -c '^job [0-9]* : PASS$' "$out" || true)"; fail="$(grep -c ': FAILED' "$out" || true)"
+	if [ "$fail" != 0 ] || [ "$pass" = 0 ]; then echo "rectests: $pass job(s) passed, $fail failed"; return 1; fi
+	echo "rectests: all $pass jobs passed"
 }
 fullscreen_run() {	# a headed Chromium on Xvfb, keys from xdotool (the test explains why)
 	for c in xvfb-run xdotool; do

@@ -10,7 +10,7 @@ package use them. The decision is `PLAN.md`, D8, and section 0, item 4.
 |---|---|
 | Name | `openomf-assets.zip` |
 | Source | `https://www.omf2097.com/pub/files/omf/openomf-assets.zip`, the archive the OpenOMF project publishes for its own builds (upstream `BUILD.md`, "Data Files") |
-| Size | 5 984 420 bytes (56 files under `OMF2097/`, 13 MB unpacked) |
+| Size | 5 984 420 bytes (55 files in `OMF2097/`, 13 MB unpacked) |
 | SHA-256 | `de472c786adf9e618bf4b71a5f2cb85bb0b090f27da2b3008f305453a8dea67d` |
 | Pinned in | `scripts/fetch-assets.sh` (`ASSETS_*`) and `web/config.js` (`data.assets`); the fetch script refuses a `config.js` that names another file, and `scripts/package-release.sh` refuses a site whose archive differs |
 

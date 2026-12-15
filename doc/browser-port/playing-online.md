@@ -65,7 +65,8 @@ joins and hosts rooms on a relay's UDP port. The site's operator tells you the r
 ./openomf --relay relay.example.org:7777 --listen                 # host one: the game shows the code
 ```
 
-Or set it once in `~/.local/share/OpenOMF/openomf.conf` (`net_relay_udp="relay.example.org:7777"`), then:
+Or set it once in `~/.local/share/OpenOMF/openomf.conf` (`$XDG_CONFIG_HOME/openomf.conf` instead when
+`XDG_CONFIG_HOME` is set) (`net_relay_udp="relay.example.org:7777"`), then:
 
 - NETWORK PLAY > **HOST A ROOM**: "Connecting to the relay...", then "Room code K7M2QX — Your opponent enters it in
   CONNECT TO SERVER."
@@ -91,7 +92,7 @@ What the page and the game say, and what to do:
 | Joining room K7M2QX... / In room K7M2QX. Connecting to the host... | page / game | joining |
 | In room K7M2QX. The host is choosing a pilot and a robot. | page | in, and connected to the host's game |
 | No room has that code. Check the code. | both | a mistyped code, or the room has ended (a room ends when its last player leaves, or after 30 minutes without play), or the relay restarted |
-| That room is full. | both | the relay limits rooms to two players and two are in it |
+| That room is full. | both | the relay was started with `-max-members 2` and two are in the room (on a relay with the default limit, 8, a third player gets "The room's host did not answer." instead) |
 | The room's host did not answer. | game | the joiner is in the room but the host's game did not reply within 5 s: the host has left (the room lives on while anyone is in it), or the room already has its two players (on a relay that lets more than two into a room) |
 | Unable to connect to the room's host. | game | the connection to the host's game could not be set up |
 | The relay is busy (too many rooms or players). Try again later. | both | a limit of the relay was reached |

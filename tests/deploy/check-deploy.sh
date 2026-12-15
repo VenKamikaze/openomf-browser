@@ -309,7 +309,8 @@ nginx)
 	t_note "nginx ($(nginx -v 2>&1 | sed 's/^nginx version: //'))"
 	n="$work/nginx"
 	mkdir -p "$n/tmp"
-	blk nginx-site | sed -e "s#listen 80;#listen 127.0.0.1:$http_port;#" -e "s#listen 443 ssl;#listen 127.0.0.1:$site_port ssl;#" \
+	# (the guide's IPv6 lines go: the test listens on 127.0.0.1 only)
+	blk nginx-site | sed -e '/listen \[::\]/d' -e "s#listen 80;#listen 127.0.0.1:$http_port;#" -e "s#listen 443 ssl;#listen 127.0.0.1:$site_port ssl;#" \
 		-e "s#/var/www/openomf#$site#g" -e "s#/etc/letsencrypt/live/game\.example\.org/#$le/#g" \
 		-e "s#https://game\.example\.org\$request_uri#https://game.example.org:$site_port\$request_uri#" \
 		-e "s#proxy_pass http://127\.0\.0\.1:8080;#proxy_pass http://127.0.0.1:$relay_http;#" > "$n/openomf.conf"
@@ -403,7 +404,7 @@ if [ "$tls" = 1 ]; then
 	t_check "openomf.js ($(ct openomf.js)): JavaScript, compressed, no-cache" bash -c 'grep -Eq "^(text|application)/javascript$" <<<"$1" && [ "$2" = 0 ] && [ "$3" = no-cache ]' _ "$(ct openomf.js)" "$(enc openomf.js; echo $?)" "$(cc openomf.js)"
 	t_check "index.html, config.js and page.css: compressed and no-cache" bash -c '[ "$1$2$3" = 000 ] && [ "$4" = no-cache ] && [ "$5" = no-cache ] && [ "$6" = no-cache ]' _ \
 		"$(enc index.html; echo $?)" "$(enc config.js; echo $?)" "$(enc page.css; echo $?)" "$(cc index.html)" "$(cc config.js)" "$(cc page.css)"
-	t_check "openomf.data ($(ct openomf.data)): no-cache$([ "$server" = caddy ] || echo ", compressed")" bash -c '[ "$1" = no-cache ] && { [ "$3" = caddy ] || [ "$2" = 0 ]; }' _ "$(cc openomf.data)" "$(enc openomf.data; echo $?)" "$server"
+	t_check "openomf.data ($(ct openomf.data)): compressed, no-cache" bash -c '[ "$1" = no-cache ] && [ "$2" = 0 ]' _ "$(cc openomf.data)" "$(enc openomf.data; echo $?)"
 	t_check "the fonts are font/woff2 and the icon image/svg+xml" bash -c '[ "$1" = font/woff2 ] && [ "$2" = image/svg+xml ]' _ "$(ct fonts/chakra-petch-regular.woff2)" "$(ct favicon.svg)"
 	if [ "$server" = caddy ]; then
 		t_check "the game data: not compressed, no-cache (the Caddyfile's one header)" bash -c '[ "$1" = 1 ] && [ "$2" = no-cache ]' _ "$(enc openomf-assets.zip; echo $?)" "$(cc openomf-assets.zip)"
@@ -425,6 +426,24 @@ if [ "$tls" = 1 ]; then
 		t_check "the plain port serves the CA's challenge file as 200 with its exact content, not redirected (renewals)" acme_ok
 	fi
 	t_check "a request that brings its own X-Forwarded-For still reaches the relay (101)" bash -c 'curl -sik --noproxy "*" --resolve "game.example.org:$1:127.0.0.1" --http1.1 -N --max-time 3 "https://game.example.org:$1/vnet" -H "Connection: Upgrade" -H "Upgrade: websocket" -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" -H "Origin: https://game.example.org:$1" -H "X-Forwarded-For: 203.0.113.9" | head -1 | grep -q "^HTTP/1.1 101"' _ "$site_port"
+	# The proxy must replace (or append to) a client's X-Forwarded-For, never pass it through as the last entry: the
+	# relay counts players by that entry. 32 WebSockets that never enter a room, each with its own forged address,
+	# then a 33rd: if the proxy did its job they all count as 127.0.0.1, and the 33rd is over the relay's cap of
+	# pending WebSockets per address (-max-pending-ws-per-ip, 32) and refused with 503. A proxy that passed the
+	# forged addresses on would get 101 for all 33.
+	xff_try() { curl -sik --noproxy "*" --resolve "game.example.org:$site_port:127.0.0.1" --http1.1 -N --max-time "$2" \
+		"https://game.example.org:$site_port/vnet" -H "Connection: Upgrade" -H "Upgrade: websocket" -H "Sec-WebSocket-Version: 13" \
+		-H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" -H "Origin: https://game.example.org:$site_port" -H "X-Forwarded-For: $1" | head -1 | tr -d '\r'; }
+	xff_pids=()
+	for i in $(seq 1 32); do xff_try "198.51.100.$i" 6 > "$work/xff-$i.out" & xff_pids+=($!); done
+	sleep 2
+	xff_last="$(xff_try 198.51.100.200 3)"
+	wait "${xff_pids[@]}" 2> /dev/null || true	# (curl writes what it got when it ends, at --max-time)
+	xff_open="$(cat "$work"/xff-*.out 2> /dev/null | grep -c '^HTTP/1.1 101' || true)"
+	t_check "a forged X-Forwarded-For does not get through the proxy (32 held open: $xff_open answered 101; the 33rd: ${xff_last:-nothing})" \
+		bash -c '[ "$1" = 32 ] && grep -q "^HTTP/1.1 503" <<<"$2"' _ "$xff_open" "$xff_last"
+	# the relay lets go of them (the next checks and the pages need their own pending slots)
+	t_check "the relay closed those WebSockets again" bash -c 'for i in $(seq 1 100); do curl -s --noproxy "*" "http://127.0.0.1:$1/stats" | grep -q "\"websockets\":0," && exit 0; sleep 0.2; done; exit 1' _ "$relay_stats"
 	# no UDP socket in any of the server's processes: no HTTP/3, so the page's port (443 on a real site) stays free for the relay's -wt
 	held="$(sockets_of $(t_descendants "$server_pid"))"
 	echo "    $server's sockets: $held"
@@ -451,10 +470,15 @@ SITE="$(site_url game.example.org)" SPKI="${spki:-}" EXPECT_VIA="$via" NATIVE_DI
 rc=$?
 cat "$work/deploy-js.out"
 t_check "the browser checks (tests/deploy/deploy.js) pass" test "$rc" -eq 0
-t_check "the relay saw rooms made and closed (its log, -v)" grep -qi "room" "$relay_log"
+t_check "the relay saw rooms made, and every one closed again (its log, -v: \"room CODE created\", \"room CODE closed\")" \
+	bash -c 'grep -Eq "room [A-Z0-9]{6} created" "$1" || exit 1
+		# a room closes once its last member is gone: the native game was stopped without leaving, so its session
+		# times out first (15 s)
+		for i in $(seq 1 150); do [ "$(grep -Ec "room [A-Z0-9]{6} closed" "$1")" -ge "$(grep -Ec "room [A-Z0-9]{6} created" "$1")" ] && exit 0; sleep 0.2; done
+		exit 1' _ "$relay_log"
 stats="$(curl -s --noproxy '*' "http://127.0.0.1:$relay_stats/stats")"
-t_check "the relay forwarded the games' data and dropped nothing by its limits (/stats: data_forwarded > 0, rate_limited and ws_queue_drops 0)" \
-	node -e 'const s = JSON.parse(process.argv[1]); process.exit(s.data_forwarded > 0 && s.rate_limited === 0 && s.ws_queue_drops === 0 ? 0 : 1)' "$stats"
+t_check "the relay forwarded the games' data and dropped nothing (/stats: data_forwarded > 0; rate_limited, ws_queue_drops, wt_datagram_drops and wt_rx_queue_drops 0)" \
+	node -e 'const s = JSON.parse(process.argv[1]); process.exit(s.data_forwarded > 0 && s.rate_limited === 0 && s.ws_queue_drops === 0 && s.wt_datagram_drops === 0 && s.wt_rx_queue_drops === 0 ? 0 : 1)' "$stats"
 echo "    /stats: $stats" | cut -c1-400
 t_check "the relay's WebSocket and WebTransport counts returned to zero after the pages closed" bash -c 'for i in $(seq 1 100); do curl -s --noproxy "*" "http://127.0.0.1:$1/stats" | grep -q "\"websockets\":0,\"webtransports\":0" && exit 0; sleep 0.2; done; exit 1' _ "$relay_stats"
 if [ -n "$errlog" ]; then
