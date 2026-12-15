@@ -13,8 +13,9 @@
 # host walks right and punches until the joiner's robot is beaten. Checks:
 #   * the joiner connected (in the room first, for a room);
 #   * both sides logged "Match over" with the same winner and scores;
-#   * both RECs have the same moves (rectool's dump, but for the two lines
-#     that say which side was local);
+#   * both RECs have the same header (rectool's dump, but for the lines
+#     that say which side was local) and the same moves, up to where the
+#     first side left the arena after the match was decided;
 #   * no game-state hash or setup mismatch was logged.
 #
 # OPENOMF_BIN_host or OPENOMF_BIN_join runs another binary on that side: an
@@ -93,8 +94,8 @@ done
 t_note "fighting (at most $fight_secs s)"
 end=$((SECONDS + fight_secs))
 while [ $SECONDS -lt $end ]; do
-	over=1
-	for side in $outcome_sides; do grep -q "Match over" "$t_tmp/$side.log" || over=0; done
+	over=0
+	for side in $outcome_sides; do grep -q "Match over" "$t_tmp/$side.log" && over=1; done
 	[ "$over" = 1 ] && break
 	kill -0 "$pid_host" 2>/dev/null && kill -0 "$pid_join" 2>/dev/null || break
 	for dir in Right Right Left; do
@@ -103,6 +104,8 @@ while [ $SECONDS -lt $end ]; do
 		t_key "$host_x" Return; sleep 0.3
 	done
 done
+# The other side's verdict comes a moment later.
+for side in $outcome_sides; do t_wait_for "$t_tmp/$side.log" "Match over" 20; done
 
 outcomes=()
 for side in $outcome_sides; do
@@ -118,11 +121,22 @@ for side in $outcome_sides; do
 	t_check "$side wrote its REC" t_wait_for_file "$t_tmp/$side.rec" 20
 done
 if [ -s "$host_rec" ] && [ -s "$join_rec" ]; then
-	"$native_build/rectool" -f "$host_rec" | grep -v 'Control:' > "$t_tmp/host-rec.txt"
-	"$native_build/rectool" -f "$join_rec" | grep -v 'Control:' > "$t_tmp/join-rec.txt"
-	moves="$(grep -c 'PUNCH' "$t_tmp/host-rec.txt")"
+	# The header (but for which side was local) and the moves. Each side
+	# stops recording when it leaves the arena, a few ticks apart after the
+	# match is decided, so one list of moves must begin with the other.
+	for side in host join; do
+		"$native_build/rectool" -f "$t_tmp/$side.rec" > "$t_tmp/$side-rec.txt"
+		sed -n '1,/^## Parsed data/p' "$t_tmp/$side-rec.txt" | grep -v 'Control:' > "$t_tmp/$side-head.txt"
+		sed -n '/^## Parsed data/,$p' "$t_tmp/$side-rec.txt" | sed '1,2d' > "$t_tmp/$side-moves.txt"
+	done
+	t_check "both RECs have the same header" diff -u "$t_tmp/host-head.txt" "$t_tmp/join-head.txt"
+	hn="$(wc -l < "$t_tmp/host-moves.txt")"; jn="$(wc -l < "$t_tmp/join-moves.txt")"
+	n=$((hn < jn ? hn : jn))
+	moves="$(head -n "$n" "$t_tmp/host-moves.txt" | grep -c 'PUNCH')"
 	t_check "the RECs have the host's punches ($moves)" test "$moves" -gt 10
-	t_check "both RECs have the same moves" diff -u "$t_tmp/host-rec.txt" "$t_tmp/join-rec.txt"
+	t_check "both RECs have the same moves ($hn and $jn recorded, the first $n compared)" \
+		diff -u <(head -n "$n" "$t_tmp/host-moves.txt") <(head -n "$n" "$t_tmp/join-moves.txt")
+	t_check "they differ only in the last few moves" test $((hn > jn ? hn - jn : jn - hn)) -le 10
 fi
 
 for side in $outcome_sides; do
