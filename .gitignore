@@ -31,3 +31,4 @@ test.rec
 # browser build (scripts/setup-emsdk.sh, fetch-deps.sh, build-wasm.sh)
 build-deps/
 build-web/
+build-headless/

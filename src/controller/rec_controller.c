@@ -4,6 +4,7 @@
 #include "game/game_player.h"
 #include "game/game_state_type.h"
 #include "game/protos/scene.h"
+#include "game/scenes/arena.h"
 #include "utils/allocator.h"
 #include "utils/crash.h"
 #include "utils/log.h"
@@ -175,6 +176,9 @@ int rec_controller_dyntick(controller *ctrl, uint32_t ticks, ctrl_event **ev) {
            game_state_find_object(ctrl->gs, game_player_get_har_obj_id(game_state_get_player(ctrl->gs, 1)))) {
             game_state *gs_bak = vector_append_ptr(&data->game_states);
             game_state_clone(ctrl->gs, gs_bak);
+            // A fingerprint of the simulation, for comparing builds (--log-trace rec;
+            // tests/determinism/run.sh).
+            log_trace(TRACE_REC, "state hash at tick %" PRIu32 ": %08" PRIx32, ticks, arena_state_hash(ctrl->gs));
         }
     }
     return 0;

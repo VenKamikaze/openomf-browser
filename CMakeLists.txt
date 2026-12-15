@@ -74,6 +74,13 @@ if(EMSCRIPTEN)
     if(NOT USE_VNET)
         message(FATAL_ERROR "The browser build needs -DUSE_VNET=ON: ENet can only reach the network through vnet there")
     endif()
+    # A node program instead of the page's game, to play RECs under node with
+    # the host's files (tests/determinism/run.sh): the null renderer and audio
+    # (Debug), no page, no packaged files.
+    option(OMF_WASM_HEADLESS "Build a headless openomf for node (tests only)" OFF)
+    if(OMF_WASM_HEADLESS AND NOT (OMF_VIDEO_RENDERERS STREQUAL "null" AND OMF_AUDIO_BACKENDS STREQUAL "null"))
+        message(FATAL_ERROR "OMF_WASM_HEADLESS needs -DOMF_VIDEO_RENDERERS=null -DOMF_AUDIO_BACKENDS=null")
+    endif()
 endif()
 
 # Build capabilities are configured by the caller (e.g. a CI toolchain job).
@@ -550,7 +557,22 @@ endforeach()
 # openomf.{js,wasm,data} next to it (doc/browser-port/PLAN.md, C2). The page
 # loads openomf.js, prepares the files and starts the game from a click
 # (createOpenOMF(Module), then Module.callMain).
-if(EMSCRIPTEN)
+if(EMSCRIPTEN AND OMF_WASM_HEADLESS)
+    # Runs the native game loop (engine_run, not the browser's main loop);
+    # tests/determinism/node-env.js passes the host's environment through.
+    target_compile_definitions(openomf_core PUBLIC OMF_WASM_HEADLESS)
+    target_compile_definitions(openomf PRIVATE OMF_WASM_HEADLESS)
+    target_link_options(openomf PRIVATE
+        -sENVIRONMENT=node
+        -sNODERAWFS=1
+        -sEXIT_RUNTIME=1
+        -sALLOW_MEMORY_GROWTH=1
+        -sSTACK_SIZE=1MB
+        -sEXPORTED_RUNTIME_METHODS=ENV
+        "SHELL:--pre-js ${CMAKE_SOURCE_DIR}/tests/determinism/node-env.js"
+    )
+    set_property(TARGET openomf APPEND PROPERTY LINK_DEPENDS "${CMAKE_SOURCE_DIR}/tests/determinism/node-env.js")
+elseif(EMSCRIPTEN)
     set(OMF_SITE_DIR "${CMAKE_BINARY_DIR}/site")
     set_target_properties(openomf PROPERTIES
         SUFFIX ".js"

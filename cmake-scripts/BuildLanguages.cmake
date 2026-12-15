@@ -48,7 +48,7 @@ endforeach()
 add_custom_target(build_languages DEPENDS ${BUILD_LANG_OUTPUTS} SOURCES ${BUILD_LANG_SOURCES})
 add_dependencies(openomf build_languages)
 
-if(EMSCRIPTEN)
+if(EMSCRIPTEN AND NOT OMF_WASM_HEADLESS)
     # The browser build packages them at /omf/resources, and relinks when they change.
     foreach(OUTPUT ${BUILD_LANG_OUTPUTS})
         get_filename_component(NAME "${OUTPUT}" NAME)

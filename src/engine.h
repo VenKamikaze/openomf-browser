@@ -26,6 +26,10 @@ typedef struct engine_init_flags {
     // after the last one.
     int snapshot_frames[MAX_SNAPSHOTS];
     int snapshot_count;
+    // --seed: the random numbers start from seed instead of the clock (a REC
+    // may still set its own), so that two runs or two builds can be compared.
+    bool seed_given;
+    uint32_t seed;
 } engine_init_flags;
 
 int engine_init(const engine_init_flags *init_flags); // Init window, audiodevice, etc.

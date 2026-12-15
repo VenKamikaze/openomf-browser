@@ -709,13 +709,18 @@ void player_run_apply(object *obj) {
 
         // If UA is set, force other HAR to damage animation
         if(script_is_tag_set_by_id(frame, TAG_UA) && enemy) {
-            har *h = object_get_userdata(obj);
             if(enemy->cur_animation->id != ANIM_DAMAGE) {
                 har *eh = object_get_userdata(enemy);
                 object_set_animation(enemy, &af_get_move(eh->af_data, ANIM_DAMAGE)->ani);
                 eh->state = STATE_RECOIL;
             }
-            af_move *move = af_get_move(h->af_data, obj->cur_animation->id);
+            // obj is a HAR or a projectile (Shadow's grab): each keeps its
+            // fighter's AF data in its own userdata. Reading a projectile's as
+            // a har only worked where both fields happen to share an offset
+            // (64-bit builds), not in 32-bit ones such as wasm32.
+            const af *af_data = object_get_group(obj) == GROUP_PROJECTILE ? projectile_get_af_data(obj)
+                                                                          : ((har *)object_get_userdata(obj))->af_data;
+            af_move *move = af_get_move(af_data, obj->cur_animation->id);
             object_set_custom_string(enemy, str_c(&move->footer_string));
             object_set_repeat(enemy, 0);
             object_set_stride(enemy, 1);

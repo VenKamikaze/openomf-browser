@@ -223,6 +223,9 @@ int joystick_create(controller *ctrl, int joystick_id) {
 
 static vector every_gamepad;
 static bool haptic_initialized;
+#ifdef OMF_WASM_HEADLESS
+static bool joysticks_absent; // the subsystem could not start (node)
+#endif
 
 static void scan_game_controllers(void) {
     log_info("Found %d joysticks attached", SDL_NumJoysticks());
@@ -248,8 +251,16 @@ static void scan_game_controllers(void) {
 
 bool joystick_init(void) {
     if(SDL_InitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER)) {
+#ifdef OMF_WASM_HEADLESS
+        // Node has no gamepads (tests/determinism): play on without them.
+        log_info("No joysticks: %s", SDL_GetError());
+        joysticks_absent = true;
+        vector_create(&every_gamepad, sizeof(SDL_GameController *));
+        return true;
+#else
         err_msgbox("Joystick initialization failed: %s", SDL_GetError());
         return false;
+#endif
     }
     haptic_initialized = SDL_InitSubSystem(SDL_INIT_HAPTIC) == 0;
     if(!haptic_initialized) {
@@ -275,6 +286,11 @@ void joystick_close(void) {
         SDL_GameControllerClose(*gamepad);
     }
     vector_free(&every_gamepad);
+#ifdef OMF_WASM_HEADLESS
+    if(joysticks_absent) {
+        return;
+    }
+#endif
     if(haptic_initialized) {
         SDL_QuitSubSystem(SDL_INIT_HAPTIC);
         haptic_initialized = false;

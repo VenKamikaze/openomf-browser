@@ -57,7 +57,7 @@ static char *relayaddr = NULL;
 static char *trace_file = NULL;
 static engine_init_flags init_flags;
 #if defined(USE_ARGTABLE)
-static void *argtable[20];
+static void *argtable[21];
 #endif
 
 static void main_close(main_stage stage) {
@@ -102,7 +102,7 @@ static void main_close(main_stage stage) {
 #endif
 }
 
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) && !defined(OMF_WASM_HEADLESS)
 // The game has ended in the browser: close everything as main() does natively,
 // then exit, which the page sees (Module.onExit, web/page.js).
 static void main_browser_done(void) {
@@ -149,10 +149,13 @@ int main(int argc, char *argv[]) {
                                               "(ai,rec)");
     struct arg_int *snapshot = arg_intn(NULL, "snapshot", "<frame>", 0, MAX_SNAPSHOTS,
                                         "Save a screenshot of frame <frame> (fixed time steps; quits after the last)");
+    struct arg_int *seed =
+        arg_int0(NULL, "seed", "<n>", "Start the random numbers from <n>, not the clock (for comparing runs)");
     struct arg_end *end = arg_end(30);
     void *const args[] = {
         help, vers, listen,           lobby, lobbyarg, connect, relay,     force_audio_backend, force_renderer, trace,
-        port, play, play_description, rec,   warp,     speed,   log_level, trace_channels,      snapshot,       end};
+        port, play, play_description, rec,   warp,     speed,   log_level, trace_channels,      snapshot,       seed,
+        end};
     static_assert(sizeof(args) == sizeof(argtable), "argtable has room for every argument");
     memcpy(argtable, args, sizeof(argtable));
     const char *progname = "openomf";
@@ -261,6 +264,10 @@ int main(int argc, char *argv[]) {
         init_flags.snapshot_frames[i] = snapshot->ival[i];
     }
     init_flags.snapshot_count = snapshot->count;
+    if(seed->count > 0) {
+        init_flags.seed_given = true;
+        init_flags.seed = (uint32_t)seed->ival[0];
+    }
 
     if(force_renderer->count > 0) {
         strncpy_or_truncate(init_flags.force_renderer, force_renderer->sval[0], sizeof(init_flags.force_renderer));
@@ -331,7 +338,7 @@ int main(int argc, char *argv[]) {
     }
 
     // Random seed. Snapshots are compared between builds: give them the same one.
-    rand_seed(init_flags.snapshot_count > 0 ? 0 : time(NULL));
+    rand_seed(init_flags.snapshot_count > 0 ? 0 : init_flags.seed_given ? init_flags.seed : (uint32_t)time(NULL));
 
     // Init config
     const path settings_filename = get_config_filename();
@@ -406,7 +413,7 @@ int main(int argc, char *argv[]) {
     stage = STAGE_ENGINE;
 
     // Run
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) && !defined(OMF_WASM_HEADLESS)
     // Does not return: the frames run from the browser's event loop, and
     // main_browser_done() closes everything when the game ends.
     engine_run_browser(&init_flags, main_browser_done);

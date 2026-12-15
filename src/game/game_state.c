@@ -392,7 +392,9 @@ int game_state_create(game_state *gs, const engine_init_flags *init_flags) {
     }
 
     // Snapshots are compared between builds and runs: give them the same seed.
-    random_seed(&gs->rand, init_flags->snapshot_count > 0 ? 0 : time(NULL));
+    random_seed(&gs->rand, init_flags->snapshot_count > 0 ? 0
+                           : init_flags->seed_given       ? init_flags->seed
+                                                          : (uint32_t)time(NULL));
 
     // Initialize scene
     scene_init(gs->sc);
