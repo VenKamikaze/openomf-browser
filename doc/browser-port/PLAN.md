@@ -493,10 +493,19 @@ Status: **revision 2 (14 Dec 2026); C1 to C6 done (see their implementation note
     - The stage's width came out fractional (890.66 px), so the canvas did not hold exactly 4:3 and an element screenshot took in a row of the rim; `singleplayer.js`'s health-bar check missed by 3 px. The width is now rounded down to a multiple of 4 px (CSS `round()`), so the picture has whole pixels and is sharper. The rim is drawn outside the stage.
     - My `display: block` on the Start button overrode its `hidden` attribute, so it showed while loading (the screenshots showed it). `[hidden]` now always wins.
     - `render.js` sized the stage for the old 1 px border and `fullscreen.js` expected the old button text; both updated.
+  - **Review (independent, after the first push), fixed:**
+    - **Browsers without CSS `round()`** (Chrome before 125, Firefox before 118, Safari before 15.4) got a 320x240 picture: a width with an unknown function inside `var()` falls back to `auto`, not to the line before. The rounding is now inside `@supports`, last in the file (placed earlier, the plain widths overrode it and the canvas went back to 890.66 px).
+    - The code field showed about 3 of the 6 characters (`ch` ignores letter spacing); it now fits six W's (checked by the test). `maxlength="6"` cut "M48 MVR" and "M48-MVR" before the page could strip the separator; the field now takes a pasted invite link too, and the test joins with "abc-def".
+    - `#include` order in `net_controller.c` (CI's clang-format check).
+    - "Room" and "is open" lost their spaces around the code in the text (screen readers, copying).
+    - The room status was a live region that appeared together with its first words, which many screen readers do not announce. `#netstatus` is now always rendered (`role="status"`) and only its text changes.
+    - The loading test never showed the stat bar (the download was held back whole). The test server can now send a file slowly (`serve(root, port, { slow })`), and the test checks the bar moves.
+    - Smaller: the BK parser returns nothing if 64 animations pass without the end marker; "Copy invite link" selects the link where there is no clipboard API (plain http away from this machine) and its reset timer is cleared; the font check looks at the loaded `FontFace`s; the phone layout is compact; buttons whose sheet is open are green, so yellow means only the focus and the room code; the sheets' grid is calmer under text; the footer lines up with the masthead.
+    - **Found while re-running: the host's ping only went when the network controller was freed**, which after an opponent leaves depends on what the game does next (one run in three waited over 60 s). The meter now goes on the disconnect itself.
   - **Tests:**
-    - `tests/web/page.js`: 53 checks with a screenshot of each state in `build-web/screens` (loading, ready, ready with the online part, the join form's refusals, running, keys, files with a real F1 screenshot downloaded and checked as a PNG, a phone, a room hosted and joined from the start panels with the ping on both sides, the ping gone when the opponent leaves, the three room errors, a page that cannot load the game), and no console errors in any of them.
+    - `tests/web/page.js`: 57 checks with a screenshot of each state in `build-web/screens` (loading, ready, ready with the online part, the join form's refusals, running, keys, files with a real F1 screenshot downloaded and checked as a PNG, a phone, a room hosted and joined from the start panels with the ping on both sides, the ping gone when the opponent leaves, the three room errors, a page that cannot load the game), and no console errors in any of them.
     - `tests/web/lighthouse.sh`: Lighthouse accessibility **100** on the landing page, with and without the online part.
-    - Still passing: `singleplayer.js` 33/33, `fullscreen.js` 13/13 (under `xvfb-run`), `render.js` 98/98, the netplay scenarios, unit tests 298/298 (GCC, Clang) and 294/294 (no vnet).
+    - Still passing after the review fixes: `singleplayer.js` 33/33, `fullscreen.js` 13/13 (under `xvfb-run`), `render.js` 98/98, `netplay.js` ws, hidden-start and hidden-host, unit tests 298/298 (GCC, Clang) and 294/294 (no vnet).
 
 ### C7. Deployment guide, docs, release packaging, one-shot test runner (standard)
 

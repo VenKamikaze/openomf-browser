@@ -12,8 +12,8 @@
 #include "game/scenes/arena.h"
 #include "game/utils/serial.h"
 #include "game/utils/settings.h"
-#include "platform/web.h"
 #include "platform/time.h"
+#include "platform/web.h"
 #include "utils/allocator.h"
 #include "utils/list.h"
 #include "utils/log.h"
@@ -1094,6 +1094,7 @@ int net_controller_tick(controller *ctrl, uint32_t ticks0, ctrl_event **ev) {
                 if(event.peer == data->peer) {
                     log_debug("opponent peer disconnected!");
                     data->disconnected = 1;
+                    web_net_ping(-1); // no opponent, no ping (the page's meter goes)
                     data->synchronized = false;
                     data->winner = arena_is_over(ctrl->gs->sc);
                     if(data->winner == -1 && data->gs_bak) {
@@ -1179,6 +1180,7 @@ int net_controller_tick(controller *ctrl, uint32_t ticks0, ctrl_event **ev) {
         } else {
             log_debug("peer is null~");
             data->disconnected = 1;
+            web_net_ping(-1);
             controller_close(ctrl, ev);
         }
     }

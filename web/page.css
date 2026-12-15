@@ -84,7 +84,6 @@ body {
 
 .mast {
   width: var(--stage-w);
-  width: round(down, var(--stage-w), 4px);
   min-width: 320px;
   display: flex;
   align-items: center;
@@ -136,8 +135,6 @@ body {
 
 main {
   width: var(--stage-w);
-  /* whole pixels, a multiple of 4, so that the 4:3 picture has a whole height too: a sharper picture */
-  width: round(down, var(--stage-w), 4px);
   min-width: 320px;
   display: flex;
   flex-direction: column;
@@ -326,7 +323,7 @@ button.steel {
 }
 button.steel:hover { background: linear-gradient(180deg, #7d8a9e, #48546a 55%, #343e50); }
 button.steel.small { margin: 0; padding: 4px 12px; font-size: .92rem; }
-button.steel[aria-expanded="true"] { border-color: var(--pick); color: var(--pick); }
+button.steel[aria-expanded="true"] { border-color: var(--green); color: #6dff6d; }
 
 :focus-visible { outline: 3px solid var(--pick); outline-offset: 2px; }
 #canvas:focus-visible { outline: none; }
@@ -355,8 +352,9 @@ button.steel[aria-expanded="true"] { border-color: var(--pick); color: var(--pic
   font-size: .95rem;
 }
 #joincode {
-  width: 7.6ch;
-  padding: 2px 8px 0;
+  /* six of the widest letters with their spacing, the padding and the frame */
+  width: calc(6 * .92em + 26px);
+  padding: 2px 8px 0 10px;
   font: 800 1.7rem/1.15 var(--display);
   letter-spacing: .2em;
   text-transform: uppercase;
@@ -365,7 +363,6 @@ button.steel[aria-expanded="true"] { border-color: var(--pick); color: var(--pic
   border: 2px solid var(--green);
   border-radius: 0;
 }
-#joincode::placeholder { color: var(--green-dim); letter-spacing: .2em; }
 
 /* ---- The console under the picture: the room, the ping, the tools ------------------------------------------------ */
 
@@ -380,7 +377,15 @@ button.steel[aria-expanded="true"] { border-color: var(--pick); color: var(--pic
 }
 #console[hidden] { display: none; }
 #net { grid-column: 1; min-width: 0; }
-#net[hidden], #netinvite[hidden], #ping[hidden] { display: none; }
+#netinvite[hidden], #ping[hidden] { display: none; }
+/* No room: the live region stays rendered (so that its first words are announced), but takes no room */
+#net.idle {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
 #net p { margin: 0; }
 #netstatus { color: var(--chrome); }
 #netstatus.error { color: var(--warn); }
@@ -389,7 +394,6 @@ button.steel[aria-expanded="true"] { border-color: var(--pick); color: var(--pic
   letter-spacing: .16em;
   color: var(--pick);
   vertical-align: -.12em;
-  margin: 0 .2em;
 }
 #netinvite { margin-top: 4px !important; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 #netlink {
@@ -436,6 +440,10 @@ button.steel[aria-expanded="true"] { border-color: var(--pick); color: var(--pic
 /* ---- Sheets over the picture: keys, files ------------------------------------------------------------------------ */
 
 .sheet {
+  /* a calmer grid under longer text */
+  background-image:
+    linear-gradient(#00007a 1px, transparent 1px),
+    linear-gradient(90deg, #00007a 1px, transparent 1px);
   position: absolute;
   top: 5%;
   left: 5%;
@@ -505,11 +513,12 @@ kbd {
 
 #testinfo { color: var(--chrome-mid); font: 12px var(--body); }
 footer {
+  width: var(--stage-w);
+  min-width: 320px;
   margin-top: auto;
   padding: 18px 0 14px;
   color: var(--chrome-mid);
   font-size: .85rem;
-  text-align: center;
 }
 a { color: var(--green); }
 a:hover { color: #6dff6d; }
@@ -519,11 +528,23 @@ a:hover { color: #6dff6d; }
   #console { grid-template-columns: 1fr; }
   #help, #net, #ping, .tools { grid-column: 1; }
   .tools { justify-content: flex-start; }
-  button.fight { font-size: 1.8rem; }
+  button.fight { font-size: 1.8rem; margin-top: 8px; padding: 4px 28px 2px; }
   #arenaname { display: none; }
+  #overlay { padding: 6px; }
+  #landing { padding: 12px 14px 14px; font-size: .92rem; }
+  #landing p { margin: .25em 0; }
+  #online { margin-top: 10px; padding-top: 8px; }
+  #joincode { font-size: 1.35rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   #stage.lit #backdrop { animation: none; }
   progress::-webkit-progress-value { transition: none; }
+}
+
+/* Whole pixels, a multiple of 4, so that the 4:3 picture has a whole height too (a sharper picture). Only where the
+   browser has round(): elsewhere a width with an unknown function inside var() would fall back to auto, not to the
+   line above. Last in the file, so that it wins over the widths above. */
+@supports (width: round(down, 1px, 1px)) {
+  .mast, main, footer { width: round(down, var(--stage-w), 4px); }
 }

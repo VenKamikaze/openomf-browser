@@ -86,7 +86,7 @@ async function open(name, o) {
   page.on('pageerror', (e) => m.errors.push('pageerror: ' + e.message));
   if (o.route) { await o.route(page); }
   const q = new URLSearchParams(Object.assign({ test: '1', persist: '0' }, o.query || {}));
-  await page.goto(env.base + '?' + q.toString());
+  await page.goto((o.base || env.base) + '?' + q.toString());
   m.ready = () => page.waitForFunction(() => ['ready', 'error', 'ended'].indexOf(window.omfState) >= 0, null, { timeout: 120000 })
     .then(() => page.evaluate(() => window.omfState));
   m.shot = async (file, opts) => { await page.screenshot(Object.assign({ path: path.join(SHOTS, file + '.png') }, opts || {})); };
@@ -102,18 +102,18 @@ async function open(name, o) {
 // ---- scenarios -----------------------------------------------------------------------------------------------------
 
 async function loading() {
-  // The data's download held back for a moment: the loading state with its stat bar.
-  let release;
-  const held = new Promise((r) => { release = r; });
-  const m = await open('loading', { route: (page) => page.route('**/openomf-assets.zip', async (route) => { await held; await route.continue(); }) });
+  // The game data comes slowly (a second server that sends it in 64 KB pieces): the download's stat bar.
+  const slow = await serve(BUILD, 0, { slow: /openomf-assets\.zip$/, slowMs: 60 });
+  const m = await open('loading', { base: `http://127.0.0.1:${slow.address().port}/index.html` });
   try {
-    check(await m.waitFor(() => /Downloading|Loading|Starting/.test(document.getElementById('status').textContent), null, 30000),
-      'loading: the status says what is happening', await m.text('#status'));
+    check(await m.waitFor(() => !document.getElementById('meter').hidden && document.getElementById('progress').value > 0, null, 60000),
+      'loading: the stat bar shows the download', await m.text('#status'));
+    check(/game data: [0-9.]+ [KM]B of/.test(await m.text('#status')), 'loading: the status says how much has come', await m.text('#status'));
     await m.shot('01-loading');
-    release();
     check(await m.ready() === 'ready', 'loading: then ready');
+    check(!await m.visible('#meter'), 'loading: the bar goes once the data is in');
     m.noErrors();
-  } finally { release(); await m.close(); }
+  } finally { await m.close(); slow.close(); }
 }
 
 async function landing() {
@@ -132,8 +132,9 @@ async function landing() {
     check(await m.page.evaluate(() => document.activeElement && document.activeElement.id) === 'start', 'landing: Start has the focus');
     check(!await m.visible('#online'), 'landing: no online part without a relay');
     await m.page.evaluate(() => document.fonts.ready);
-    check(await m.page.evaluate(() => document.fonts.check('800 20px "Big Shoulders Display"') && document.fonts.check('400 16px "Chakra Petch"')),
-      'landing: the page fonts are loaded');
+    check(await m.page.evaluate(() => ['Big Shoulders Display', 'Chakra Petch'].every((fam) =>
+      Array.from(document.fonts).some((f) => f.family.replace(/"/g, '') === fam && f.status === 'loaded'))),
+    'landing: the page fonts are loaded');
     await sleep(1500);   // the lights come up
     await m.shot('02-ready');
     m.noErrors();
@@ -141,7 +142,7 @@ async function landing() {
 }
 
 async function joinForm() {
-  const m = await open('join form', { query: { arena: '0', relay: 'ws://127.0.0.1:9/vnet' } });
+  const m = await open('join form', { query: { arena: '0', relay: 'ws://127.0.0.1:9/vnet' }, allowed: /WebSocket connection to .* failed|ERR_CONNECTION_REFUSED/ });
   try {
     check(await m.ready() === 'ready', 'join form: ready');
     check(await m.visible('#online'), 'join form: Host and Join are offered with a relay');
@@ -154,7 +155,16 @@ async function joinForm() {
     check(/6 letters and digits/.test(await m.text('#joinerror')), 'join form: a code with I, O, 0, 1 is refused', await m.text('#joinerror'));
     check(await m.page.evaluate(() => document.getElementById('joincode').getAttribute('aria-invalid')) === 'true', 'join form: the field is marked invalid');
     check(await m.page.evaluate(() => window.omfState) === 'ready', 'join form: the game did not start');
+    await m.page.fill('#joincode', 'WWWWWW');
+    check(await m.page.evaluate(() => { const e = document.getElementById('joincode'); return e.scrollWidth <= e.clientWidth; }),
+      'join form: six of the widest letters fit in the field');
+    await m.page.fill('#joincode', 'io01ab');
     await m.shot('04-join-refused');
+    // A code read out in halves joins (the relay here is down: only the code the game was given matters).
+    await m.page.fill('#joincode', 'abc-def');
+    await m.page.click('#joinform button');
+    check(await m.waitFor(() => window.omfTest.room && window.omfTest.room.code === 'ABCDEF', null, 30000), 'join form: "abc-def" joins room ABCDEF',
+      JSON.stringify(await m.page.evaluate(() => window.omfTest.room)));
     m.noErrors();
   } finally { await m.close(); }
 }

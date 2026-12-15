@@ -13,6 +13,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const { Transform } = require('stream');
 
 const repo = path.resolve(__dirname, '..', '..');
 const TYPES = {
@@ -21,7 +22,7 @@ const TYPES = {
   '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png',
 };
 
-function makeHandler(root, requests) {
+function makeHandler(root, requests, opts) {
   return (req, res) => {
     let url;
     try { url = decodeURIComponent(req.url.split('?')[0]); } catch (e) { url = null; }
@@ -32,16 +33,23 @@ function makeHandler(root, requests) {
     fs.stat(file, (err, st) => {
       if (err || !st.isFile()) { res.writeHead(404); res.end('not found'); requests.push({ url, status: 404 }); return; }
       res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': 'no-store' });
-      fs.createReadStream(file).pipe(res);
+      const body = fs.createReadStream(file, opts.slow && opts.slow.test(url) ? { highWaterMark: 65536 } : {});
+      if (opts.slow && opts.slow.test(url)) {
+        // A slow download (opts.slow: the URLs it applies to), so that a test can see the page's progress: one 64 KB
+        // piece every opts.slowMs (default 40) ms.
+        body.pipe(new Transform({ transform(chunk, enc, done) { setTimeout(() => done(null, chunk), opts.slowMs || 40); } })).pipe(res);
+      } else {
+        body.pipe(res);
+      }
       requests.push({ url, status: 200 });
     });
   };
 }
 
-// Resolves the listening server; server.requests lists what was served.
-function serve(root, port) {
+// Resolves the listening server; server.requests lists what was served. opts.slow: a RegExp of URLs to send slowly.
+function serve(root, port, opts) {
   const requests = [];
-  const server = http.createServer(makeHandler(path.resolve(root), requests));
+  const server = http.createServer(makeHandler(path.resolve(root), requests, opts || {}));
   server.requests = requests;
   return new Promise((resolve, reject) => {
     server.once('error', reject);

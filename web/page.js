@@ -354,14 +354,15 @@
   function bkBackground(bytes) {
     var dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     var w = dv.getUint16(5, true), h = dv.getUint16(7, true);
-    var pos = 9;
-    for (var guard = 0; guard < 64; guard++) {
+    var pos = 9, found = false;
+    for (var guard = 0; guard < 64 && !found; guard++) {
       if (pos + 5 > bytes.length) { return null; }
       var next = dv.getUint32(pos, true);
-      if (bytes[pos + 4] >= 50) { pos += 5; break; }
+      if (bytes[pos + 4] >= 50) { pos += 5; found = true; break; }
       if (next <= pos) { return null; }
       pos = next;
     }
+    if (!found) { return null; }
     if (w !== 320 || h !== 200 || pos + w * h + 1 + 768 > bytes.length) { return null; }
     var pixels = bytes.subarray(pos, pos + w * h);
     var pal = bytes.subarray(pos + w * h + 1, pos + w * h + 1 + 768);
@@ -485,12 +486,12 @@
     if (st.state === 'connecting') {
       text = st.hosting ? 'Opening a room...' : 'Joining room ' + st.code + '...';
     } else if (st.state === 'ready' && st.hosting) {
-      netStatusEl.appendChild(document.createTextNode('Room'));
+      netStatusEl.appendChild(document.createTextNode('Room '));
       var c = document.createElement('span');
       c.className = 'code';
       c.textContent = st.code;
       netStatusEl.appendChild(c);
-      netStatusEl.appendChild(document.createTextNode('is open. Give your opponent the code or this invite link:'));
+      netStatusEl.appendChild(document.createTextNode(' is open. Give your opponent the code or this invite link:'));
       link = inviteLink(st.code);
     } else if (st.state === 'ready') {
       text = 'In room ' + st.code + '. The host is choosing a pilot and a robot.';
@@ -499,12 +500,12 @@
       netStatusEl.className = 'error';
     }
     if (text) { netStatusEl.textContent = text; }
-    netEl.hidden = st.state === 'off' && !text;
+    netEl.className = st.state === 'off' && !text ? 'idle' : '';
     netInviteEl.hidden = !link;
     netLinkEl.textContent = link;
     netLinkEl.href = link || '#';
     // the console's first cell: the room while there is one, else the keyboard hint
-    if (!helpNote && running) { helpEl.hidden = !netEl.hidden; }
+    if (!helpNote && running) { helpEl.hidden = netEl.className !== 'idle'; }
   }
 
   // ---- The ping ---------------------------------------------------------------------------------------------
@@ -542,12 +543,26 @@
     if (!pingTimer) { pingTimer = setTimeout(showPing, pingEl.hidden ? 0 : 500); }
   }
 
+  // Without the clipboard API (a page on plain http away from this machine) the link is selected for Ctrl+C.
+  var copyTimer = 0;
+  function selectLink() {
+    var r = document.createRange();
+    r.selectNodeContents(netLinkEl);
+    var sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(r);
+  }
   netCopyBtn.addEventListener('click', function () {
     var link = netLinkEl.textContent;
-    if (!link || !navigator.clipboard) { return; }
-    navigator.clipboard.writeText(link).then(function () { netCopyBtn.textContent = 'Copied'; },
-      function () { netCopyBtn.textContent = 'Copying failed: select the link'; });
-    setTimeout(function () { netCopyBtn.textContent = 'Copy invite link'; }, 2500);
+    if (!link) { return; }
+    var said = function (t) {
+      netCopyBtn.textContent = t;
+      clearTimeout(copyTimer);
+      copyTimer = setTimeout(function () { netCopyBtn.textContent = 'Copy invite link'; }, 2500);
+    };
+    if (!navigator.clipboard) { selectLink(); said('Selected: press Ctrl+C'); return; }
+    navigator.clipboard.writeText(link).then(function () { said('Copied'); },
+      function () { selectLink(); said('Selected: press Ctrl+C'); });
   });
   netLinkEl.addEventListener('click', function (e) { e.preventDefault(); });
 
@@ -599,7 +614,9 @@
   hostBtn.addEventListener('click', function () { start(['--listen']); });
   joinForm.addEventListener('submit', function (e) {
     e.preventDefault();
-    var code = joinCodeEl.value.replace(/[\s-]/g, '').toUpperCase();
+    // a code read out in halves ("M48 MVR", "M48-MVR"), or a pasted invite link
+    var v = joinCodeEl.value, fromLink = /[?&]room=([A-Za-z0-9]+)/.exec(v);
+    var code = (fromLink ? fromLink[1] : v).replace(/[\s-]/g, '').toUpperCase();
     if (!CODE_RE.test(code)) {
       joinErrorEl.textContent = code ? 'A room code is 6 letters and digits, without I, O, 0 or 1. Check it with your opponent.' :
         'Enter the room code your opponent gave you.';

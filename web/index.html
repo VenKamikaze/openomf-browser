@@ -41,7 +41,7 @@
             <button id="host" class="steel" type="button">Host a room</button>
             <form id="joinform" autocomplete="off" novalidate>
               <label for="joincode">Room code</label>
-              <input id="joincode" name="code" maxlength="6" spellcheck="false" autocapitalize="characters" aria-describedby="joinerror">
+              <input id="joincode" name="code" maxlength="80" spellcheck="false" autocapitalize="characters" aria-describedby="joinerror">
               <button class="steel" type="submit">Join</button>
             </form>
           </div>
@@ -104,8 +104,8 @@
 
   <section id="console" class="panel" aria-label="Online play and tools" hidden>
     <p id="help" hidden>The keyboard goes to the game while the picture has the focus. Click the picture to give it back.</p>
-    <div id="net" aria-live="polite" hidden>
-      <p id="netstatus"></p>
+    <div id="net" class="idle">
+      <p id="netstatus" role="status" aria-live="polite"></p>
       <p id="netinvite" hidden><a id="netlink" href="#"></a> <button id="netcopy" class="steel small" type="button">Copy invite link</button></p>
     </div>
     <div id="ping" hidden>
