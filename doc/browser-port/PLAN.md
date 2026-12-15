@@ -548,7 +548,7 @@ Status: **revision 2 (14 Dec 2026); C1 to C7 done (see their implementation note
     - Behind the proxy, a forged `X-Forwarded-For` must not reach the relay: 33 WebSockets with 33 forged addresses, and the 33rd is over the relay's per-address cap of pending WebSockets. A negative control, the relay reached directly with `-trust-forwarded-for`, answers 101 to all 33.
     - Afterwards: the relay's log (every room closed again), its limits over the whole run, the server's error log, and leftover processes.
   - **Found by the deployment test:**
-    - Caddy 2.6's `encode` does not compress `application/wasm` or `application/octet-stream` by default, so the guide's Caddyfile now has a `match` list.
+    - Caddy 2.6's `encode` does not compress `application/wasm` or `application/octet-stream` by default, so the guide's Caddyfile now has a `match` list. Caddy sends no `Content-Type` at all for `.data`, so the Caddyfile names one (`@data`) and the list then covers it.
     - Caddy's HTTP→HTTPS redirect always names port 443. That is right on a real server; the test accepts it.
     - A Release build logs only to `openomf.log`, and the resource path line comes before the log file is opened (section 7). The test reads the file.
     - `--version` exits with status 1 (section 7), so the guide's unpack block does not run it; the test checks its output separately.

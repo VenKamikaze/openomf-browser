@@ -168,7 +168,8 @@ a site. `tests/deploy/check-deploy.sh --server static` serves the package with e
 `/etc/caddy/Caddyfile`; Caddy gets and renews the certificate by itself, serves `.wasm` as `application/wasm`, and
 forwards `/vnet`. The `match` list is needed: the default list of types to compress of Caddy 2.6 (Ubuntu 24.04's) leaves out
 `application/wasm` and `application/octet-stream` (the game and `openomf.data`); newer versions may compress `.wasm`
-anyway, and the list does no harm there. The first block turns **HTTP/3 off**: Caddy 2.6 and later serve HTTP/3 on UDP 443 by default, which
+anyway, and the list does no harm there. Caddy names no type for `.data`, so the `@data` lines give it one, and
+the `match` list then compresses it too. The first block turns **HTTP/3 off**: Caddy 2.6 and later serve HTTP/3 on UDP 443 by default, which
 is the port the relay's WebTransport needs on the same address (a relay started with `-wt :443` then fails with
 "address already in use", and the unit's `Restart=on-failure` loops). Leave that block out if the relay has no `-wt`
 or its own address (see [WebTransport](#webtransport-optional)); browsers lose nothing by the page coming over HTTP/2:
@@ -193,6 +194,8 @@ game.example.org {
         }
     }
     header Cache-Control "no-cache"
+    @data path *.data
+    header @data Content-Type application/octet-stream
     reverse_proxy /vnet 127.0.0.1:8080
     file_server
 }
