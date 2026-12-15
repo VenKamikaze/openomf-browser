@@ -272,10 +272,6 @@ async function fight(host, join, o) {
   const over = async () => /Match over/.test(await host.out()) || /Match over/.test(await join.out());
   while (now() - t0 < FIGHT_SECS * 1000 && !await over()) {
     if (o.during) { await o.during((now() - t0) / 1000); }
-    for (const m of [host, join]) {
-      const st = m.room ? await m.room() : null;
-      if (st && st.rttMs >= 0) { (m.rtts = m.rtts || []).push(st.rttMs); }
-    }
     const dirs = rounds % 2 === 0 ? ['ArrowRight', 'ArrowRight', 'ArrowLeft'] : ['ArrowLeft', 'ArrowLeft', 'ArrowRight'];
     rounds++;
     for (const d of dirs) {
@@ -285,9 +281,6 @@ async function fight(host, join, o) {
     }
   }
   if (o.after) { await o.after(); }
-  const median = (a) => { const b = a.slice().sort((x, y) => x - y); return b[b.length >> 1]; };
-  const rtts = [host, join].filter((m) => m.rtts && m.rtts.length).map((m) => `${m.name} ${median(m.rtts)} ms (${Math.min(...m.rtts)}-${Math.max(...m.rtts)})`);
-  if (rtts.length) { console.log('  round trip to the relay during the fight, median (range): ' + rtts.join(', ')); }
   // The other side's verdict comes a moment later.
   const outcome = async (m) => {
     const r = await m.waitOut(/Match over: [^\n]*/, 20000);
