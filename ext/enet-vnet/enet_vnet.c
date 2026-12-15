@@ -111,6 +111,11 @@ void enet_vnet_set_log(enet_vnet_log_fn log) {
     log_fn = log;
 }
 
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((format(printf, 1, 2)))
+#endif
+static void report(const char *fmt, ...);
+
 static void report(const char *fmt, ...) {
     char msg[256];
     va_list ap;
