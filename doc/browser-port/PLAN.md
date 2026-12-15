@@ -1,6 +1,6 @@
 # Browser port and vnet networking: work plan
 
-Status: **revision 2 (14 Dec 2026); C1 and C2 done (see their implementation notes), C3-C7 not started.** Revision 2 records the user's answers to revision 1's open questions (section 0, items 4-7). This file is the hand-off for the chunks below. Each chunk is meant to be finished, reviewed and fixed in one session, the way the Yamagi Quake II and Doom Legacy browser ports were done.
+Status: **revision 2 (14 Dec 2026); C1, C2 and C3 done (see their implementation notes), C4-C7 not started.** Revision 2 records the user's answers to revision 1's open questions (section 0, items 4-7). This file is the hand-off for the chunks below. Each chunk is meant to be finished, reviewed and fixed in one session, the way the Yamagi Quake II and Doom Legacy browser ports were done.
 
 **Repos and pins**
 
@@ -297,6 +297,37 @@ Status: **revision 2 (14 Dec 2026); C1 and C2 done (see their implementation not
   - The CRT scaler shows scanlines.
   - Native llvmpipe output is unchanged against `master` (the approach of section 7's shader check).
 
+- **Implementation notes (done 15 Dec 2026):**
+  - **Result:** the browser's pictures equal native llvmpipe's. `tests/web/render.js` (98 checks) takes the title screen, the main menu and six frames of `testing/recs/crystal-shirro.rec` in the browser and natively (`tests/render/native-snapshots.sh`, Xvfb, 640x480), with each scaler:
+    - With no scaler, the title screen and the menu are equal pixel for pixel, and so are four of the six fight frames. The other two differ in 572 and 172 pixels (0.19% and 0.06%); the test allows 0.25%.
+    - With bilinear and CRT, every channel is within 1/255, except next to those pixels.
+    - CRT shows scanlines in both builds (half of the lit rows darker); bilinear does not.
+    - A browser without `EXT_color_buffer_float`, or without WebGL 2, gets a plain message on the page and no `alert()`.
+  - **Failure proof:** a browser build with C2's remap rounding reverted to the old truncation fails the test (title screen: 9 746 pixels differ).
+  - **Regressions:** `tests/web/singleplayer.js` still 33/33. Native: 294/294 unit tests (GCC with `USE_VNET` on and off, clang).
+  - **Native unchanged against `master`:** `master` (`740e7f7`) with only the snapshot option patched in, against the port's native build: 27 of 27 snapshots identical (title, menu and fight frames, every scaler). Before and after the index buffer: 27 of 27 identical too.
+  - **The two differing frames are GPU precision, not the port:**
+    - A fading sprite (the FIGHT and YOU LOSE texts) leaves out pixels by `palette.frag`'s `noise()`, a `tan()` of the row. `tan()` of large arguments differs between GPUs, so a row of the text is drawn in one picture and not the other.
+    - At one shadow's edge, the four coverage samples of the squashed sprite fall on a texel edge, giving a shade darker or lighter.
+    - A neighbourhood-colour rule could not describe these (the fading text is translucent, so its pixels are blends), so the rule is a pixel count. A wrongly coloured robot or a missing shadow is thousands of pixels.
+  - **`--snapshot <frame>` (new option; deviation from "fixed ticks"):**
+    - Up to 16 frames, counted from the first frame, the start countdown's included. Each frame advances the game by exactly one static tick (10 ms) instead of by the clock.
+    - The global and the game-state random generators are seeded with 0. `game_state.c` seeds `gs->rand` from `time()` on its own, which made arena hazards (the lightning) differ between runs.
+    - It writes `snapshot_<frame>.png` to the state directory and quits after the last frame. Repeated native runs give identical files (48 of 48).
+    - In the browser the frames run back to back (`EM_TIMING_SETIMMEDIATE`, then `emscripten_unwind_to_js_event_loop`; `emscripten_exit_with_live_runtime` would keep the runtime alive and swallow the final `exit(0)`). 3500 frames take about 10 s.
+  - **Index buffer (both builds; deviation: not `__EMSCRIPTEN__` only):** `object_array.c` draws each batch with one `glDrawElements` over a static `GLushort` buffer of triangle pairs `(0,1,2),(0,2,3)` per quad, the triangles the old fans made. The buffer is bound in the VAO. `glMultiDrawArrays`, its prototype and the `WEBGL_multi_draw` path are gone. One path for both builds, shown identical natively.
+  - **`EXT_color_buffer_float`:** `setup_context` enables it under Emscripten and otherwise fails with a plain message. A failed WebGL 2 context says so in the same words.
+  - **Error messages reach the page (pulled forward from C6):** `err_msgbox` under Emscripten hands its text to `Module.omfMessage` instead of SDL's `alert()`, and the page shows "The game stopped: ..." with a reload button.
+  - **Already done in C2:** `glBufferSubData` instead of mapping, the RGBA read-backs and the shader preamble. The scalers needed no change. The `Unable to find uniform 'texture_size'` line at start is upstream's: `none.frag` and `bilinear.frag` do not use that uniform (section 7).
+  - **Escape in full screen (the user's request):**
+    - A browser leaves full screen on Escape before the page sees the key, which took Escape (back, in every menu) away from the game.
+    - While the stage is full screen, the page now locks Escape with the Keyboard Lock API (`navigator.keyboard.lock(['Escape'])`; Chrome, Edge, Opera). A press goes to the game. Holding it leaves full screen, as the browser announces. The lock ends with full screen.
+    - Firefox and Safari have no such API; there Escape still leaves full screen.
+    - `tests/web/fullscreen.js` (13 checks; stable over 5 runs) uses real key presses: headed Chromium under `xvfb-run`, keys by `xdotool` (installed with apt for this). Keys that Playwright sends through DevTools never trigger the browser's own Escape, with or without the lock, so they cannot test this.
+    - Failure proof: the page without the lock fails 5 checks (Escape left full screen and never reached the game).
+    - The same change fits `YQ:` and `DL:`.
+  - **Small:** the page has an empty inline icon, so browsers do not request a missing `/favicon.ico` (a 404 in the console). `tests/tools/png.js` decodes the game's PNGs in Node, so the comparison involves no browser colour handling.
+
 ### C4. ENet over vnet, rooms in the game (native first) (advanced)
 
 - **Goal:** two native builds play a fight through a local vnet relay by room code, and two native builds still play by IP as before. An automated test runs two ENet hosts with the real `net_controller` over vnet's loopback backend.
@@ -332,7 +363,7 @@ Status: **revision 2 (14 Dec 2026); C1 and C2 done (see their implementation not
 - **Work:**
   - The landing page with the OMF look (D13); data download progress.
   - Host and join panels; the invite link and copy button; join-from-link (`?room=`).
-  - Plain-words failures for every `VNET_E*` and for "this browser lacks WebGL2 / EXT_color_buffer_float".
+  - Plain-words failures for every `VNET_E*` (the WebGL 2 and `EXT_color_buffer_float` messages are in since C3; C6 gives them the design).
   - The fullscreen button; downloads for screenshots and RECs from `/persist/state`; a key-binding hint overlay.
   - Mobile is out of scope; the page says so.
 - **Acceptance:**
@@ -428,6 +459,7 @@ Each commit was verified with a native Debug build (GCC, `-Werror`) and `openomf
 - `rgba.frag`'s rounding of the remap channel (C2): `int(texel.g * 255.0 + 0.5)` instead of a truncation that is off by one on drivers that convert unorm16 by a reciprocal multiply. `palette.frag`'s explicit clamp is only needed for float targets, so it is port-only unless upstream wants it.
 - `main()`'s cleanup as `main_close(stage)` and the `engine_frame` split (C2): only if upstream wants a browser build; on their own they change nothing natively.
 - The libm determinism issues in D12: report them as issues, not patches.
+- From C3: the index buffer instead of `glMultiDrawArrays` (GL ES and WebGL have no multidraw; native output identical); `--snapshot` with the fixed seeds as a rendering-test aid; and the `texture_size` uniform that `none.frag` and `bilinear.frag` do not use, which makes `bind_uniform_2f` log an error at every start.
 
 ## 8. Open questions
 
