@@ -1,7 +1,7 @@
 #ifndef FBO_H
 #define FBO_H
 
-#include <epoxy/gl.h>
+#include "video/renderers/opengl3/gl_include.h"
 
 GLuint fbo_create(GLuint texture_id);
 void fbo_free(GLuint id);

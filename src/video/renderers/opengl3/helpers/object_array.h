@@ -2,7 +2,7 @@
 #define OBJECT_ARRAY_H
 
 #include "video/enums.h"
-#include <epoxy/gl.h>
+#include "video/renderers/opengl3/gl_include.h"
 
 typedef struct object_array object_array;
 

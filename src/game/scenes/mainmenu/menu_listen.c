@@ -7,6 +7,7 @@
 #include "game/gui/gui.h"
 #include "game/protos/scene.h"
 #include "game/utils/nat.h"
+#include "game/utils/net_vnet.h"
 #include "game/utils/settings.h"
 #include "utils/allocator.h"
 #include "utils/log.h"
@@ -15,8 +16,12 @@ typedef struct {
     ENetHost *host;
     int controllers_created;
     component *cancel_button;
+    component *waiting_label;
     nat_ctx nat;
     scene *s;
+    bool room;                // waiting in a room on the relay
+    bool host_failed;         // the room's ENet host could not be made
+    net_room_state room_seen; // the room's state the label shows
 } listen_menu_data;
 
 void menu_listen_free(component *c) {
@@ -27,13 +32,54 @@ void menu_listen_free(component *c) {
     local->host = NULL;
     local->controllers_created = 0;
     nat_free(&local->nat);
+    if(local->room) {
+        net_room_release();
+    }
     omf_free(local);
     menu_set_userdata(c, local);
+}
+
+// The label of a room: its state, its code once it is ready.
+static void menu_listen_room_tick(listen_menu_data *local) {
+    if(local->host_failed) {
+        if(local->room_seen != NET_ROOM_FAILED) {
+            local->room_seen = NET_ROOM_FAILED;
+            label_set_text(local->waiting_label, "The game could not open its network port for the room.");
+        }
+        return;
+    }
+    net_room_status st;
+    net_room_get_status(&st);
+    if(st.state == local->room_seen) {
+        return;
+    }
+    local->room_seen = st.state;
+    char buf[240];
+    switch(st.state) {
+        case NET_ROOM_CONNECTING:
+            snprintf(buf, sizeof(buf), "Connecting to the relay...");
+            break;
+        case NET_ROOM_READY:
+            snprintf(buf, sizeof(buf), "Room code %s\n\nYour opponent enters it in CONNECT TO SERVER.", st.code);
+            break;
+        case NET_ROOM_FAILED:
+        default:
+            snprintf(buf, sizeof(buf), "%s", st.error_text[0] ? st.error_text : "The room failed.");
+            if(local->host && !local->controllers_created) {
+                enet_host_destroy(local->host);
+                local->host = NULL;
+            }
+            break;
+    }
+    label_set_text(local->waiting_label, buf);
 }
 
 void menu_listen_tick(component *c) {
     listen_menu_data *local = menu_get_userdata(c);
     game_state *gs = local->s->gs;
+    if(local->room && !local->controllers_created) {
+        menu_listen_room_tick(local);
+    }
     if(local->host) {
         ENetEvent event;
         while(!local->controllers_created && enet_host_service(local->host, &event, 0) > 0) {
@@ -116,13 +162,55 @@ void menu_listen_cancel(component *c, void *userdata) {
     local->controllers_created = 0;
     local->host = NULL;
     nat_free(&local->nat);
+    if(local->room) {
+        net_room_release();
+        local->room = false;
+    }
 }
 
-component *menu_listen_create(scene *s) {
+// Waits in a new room on the relay; the label follows the room
+// (menu_listen_room_tick).
+static component *menu_listen_create_room(scene *s, listen_menu_data *local) {
+    local->room = true;
+    local->room_seen = NET_ROOM_OFF;
+    if(net_room_open(NULL)) {
+        ENetAddress address;
+        address.host = ENET_HOST_ANY;
+        address.port = NET_ROOM_PORT;
+        local->host = net_room_enet_host_create(&address, 1, 3);
+        if(local->host == NULL) {
+            // No one could join, so the room is closed at once.
+            log_warn("Failed to make the room's ENet host");
+            net_room_release();
+            local->host_failed = true;
+        }
+    }
+
+    component *menu = menu_create();
+    menu_attach(menu, label_create_title("HOST A ROOM"));
+    menu_attach(menu, filler_create());
+    local->waiting_label = label_create("");
+    component_set_size_hints(local->waiting_label, 151, -1);
+    label_set_text_horizontal_align(local->waiting_label, TEXT_ALIGN_CENTER);
+    menu_attach(menu, local->waiting_label);
+    menu_attach(menu, filler_create());
+    local->cancel_button = button_create("CANCEL", "Close the room.", false, false, menu_listen_cancel, s);
+    menu_attach(menu, local->cancel_button);
+
+    menu_set_userdata(menu, local);
+    menu_set_free_cb(menu, menu_listen_free);
+    menu_set_tick_cb(menu, menu_listen_tick);
+    menu_listen_room_tick(local);
+    return menu;
+}
+
+component *menu_listen_create(scene *s, bool room) {
     listen_menu_data *local = omf_calloc(1, sizeof(listen_menu_data));
     s->gs->role = ROLE_SERVER;
     local->s = s;
-
+    if(room) {
+        return menu_listen_create_room(s, local);
+    }
     // Form address (host)
     ENetAddress address;
     address.host = ENET_HOST_ANY;
@@ -162,6 +250,7 @@ component *menu_listen_create(scene *s) {
         }
         local->host = enet_host_create(&address, 1, 3, 0, 0);
     }
+    net_set_mtu(local->host);
     log_info("bound to port %d", address.port);
     nat_create(&local->nat);
 
@@ -204,10 +293,10 @@ component *menu_listen_create(scene *s) {
     } else {
         snprintf(buf, sizeof(buf), "Waiting for connections to port %d.", ext_port ? ext_port : address.port);
     }
-    component *waiting_label = label_create(buf);
-    component_set_size_hints(waiting_label, 151, -1);
-    label_set_text_horizontal_align(waiting_label, TEXT_ALIGN_CENTER);
-    menu_attach(menu, waiting_label);
+    local->waiting_label = label_create(buf);
+    component_set_size_hints(local->waiting_label, 151, -1);
+    label_set_text_horizontal_align(local->waiting_label, TEXT_ALIGN_CENTER);
+    menu_attach(menu, local->waiting_label);
     menu_attach(menu, filler_create());
     local->cancel_button =
         button_create("CANCEL", "Cancel listing for a connection.", false, false, menu_listen_cancel, s);

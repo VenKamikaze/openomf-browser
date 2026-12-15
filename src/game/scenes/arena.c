@@ -316,6 +316,10 @@ static void arena_end(scene *sc) {
     game_player_get_score(player_winner)->wins++;
     player_winner->pilot->wins++;
     player_loser->pilot->losses++;
+    // Each side of a network game says what it saw (tests/net compares them).
+    log_info("Match over: player %d won, score %d to %d", winner_player_id + 1,
+             game_player_get_score(game_state_get_player(gs, 0))->score,
+             game_player_get_score(game_state_get_player(gs, 1))->score);
 
     // Switch scene
     if(is_singleplayer(gs) || is_tournament(gs) || is_demoplay(gs)) {

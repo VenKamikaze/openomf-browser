@@ -1,6 +1,7 @@
+#include "video/renderers/opengl3/gl_include.h"
 #include <assert.h>
-#include <epoxy/gl.h>
 #include <stdalign.h>
+#include <stdbool.h>
 #include <stdlib.h>
 
 #include "utils/allocator.h"
@@ -13,6 +14,8 @@
 #define OBJ_BYTES (sizeof(object_data) * 4)
 #define MAX_FANS 2048
 #define VBO_SIZE (MAX_FANS * OBJ_BYTES)
+#define INDICES_PER_OBJ 6
+static_assert(MAX_FANS * 4 <= 65536, "vertex indices must fit in GLushort");
 
 typedef struct {
     GLfloat x;
@@ -32,13 +35,12 @@ static_assert(4 == alignof(object_data), "object_data alignment is expected to b
 typedef struct object_array {
     GLuint vbo_id;
     GLuint vao_id;
+    GLuint ebo_id; // the two triangles of every object (GL_ELEMENT_ARRAY_BUFFER, part of the VAO)
     GLfloat src_w; // Source texture width
     GLfloat src_h; // Source texture height
     int vbo_flip;
     int item_count;
     object_data *mapping;
-    GLint fans_starts[MAX_FANS];
-    GLsizei fans_sizes[MAX_FANS];
     object_array_blend_mode modes[MAX_FANS];
 } object_array;
 
@@ -69,6 +71,28 @@ static void setup_vao_layout(void) {
     ATTRIB_I(index, stride, step, 1, GL_UNSIGNED_INT);
 }
 
+// Every object is a quad of four vertices. They are drawn as two triangles,
+// (0, 1, 2) and (0, 2, 3), the ones a triangle fan of the four makes, so that
+// one glDrawElements draws a batch of objects. (WebGL 2 has no
+// glMultiDrawArrays, which drew one fan per object.)
+static void create_indices(object_array *array) {
+    GLushort *indices = omf_malloc(MAX_FANS * INDICES_PER_OBJ * sizeof(GLushort));
+    for(int i = 0; i < MAX_FANS; i++) {
+        const GLushort base = i * 4;
+        GLushort *quad = indices + i * INDICES_PER_OBJ;
+        quad[0] = base + 0;
+        quad[1] = base + 1;
+        quad[2] = base + 2;
+        quad[3] = base + 0;
+        quad[4] = base + 2;
+        quad[5] = base + 3;
+    }
+    glGenBuffers(1, &array->ebo_id);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, array->ebo_id); // the VAO is bound: it keeps this binding
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, MAX_FANS * INDICES_PER_OBJ * sizeof(GLushort), indices, GL_STATIC_DRAW);
+    omf_free(indices);
+}
+
 object_array *object_array_create(GLfloat src_w, GLfloat src_h) {
     object_array *array = omf_calloc(1, sizeof(object_array));
     array->item_count = 0;
@@ -78,6 +102,7 @@ object_array *object_array_create(GLfloat src_w, GLfloat src_h) {
     array->vbo_id = vbo_create(VBO_SIZE);
     array->vao_id = vao_create();
     setup_vao_layout();
+    create_indices(array);
     return array;
 }
 
@@ -86,6 +111,7 @@ void object_array_free(object_array **array) {
     if(obj != NULL) {
         vbo_free(obj->vbo_id);
         vao_free(obj->vao_id);
+        glDeleteBuffers(1, &obj->ebo_id);
         omf_free(obj);
         *array = NULL;
     }
@@ -130,8 +156,9 @@ bool object_array_get_batch(const object_array *array, object_array_batch *state
 }
 
 void object_array_draw(const object_array *array, object_array_batch *state) {
-    int count = state->end - state->start;
-    glMultiDrawArrays(GL_TRIANGLE_FAN, array->fans_starts + state->start, array->fans_sizes + state->start, count);
+    const GLsizei count = (state->end - state->start) * INDICES_PER_OBJ;
+    const size_t offset = (size_t)state->start * INDICES_PER_OBJ * sizeof(GLushort);
+    glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, (const void *)offset);
 }
 
 #define COORDS(ptr, cx, cy, tx, ty, transparency, remap_offset, remap_rounds, pal_offset, pal_limit, opacity, options) \
@@ -179,8 +206,6 @@ static void add_item(object_array *array, float dx, float dy, int x, int y, int 
     COORDS(data[row + 3], x + w, y, tx1, ty0, transparency, remap_offset, remap_rounds, pal_offset, pal_limit, opacity,
            options);
 
-    array->fans_starts[array->item_count] = array->item_count * 4;
-    array->fans_sizes[array->item_count] = 4;
     if(options & SPRITE_TRANSLUCENT) {
         array->modes[array->item_count] = MODE_TRANSLUCENT;
     } else if(options & SPRITE_SHADOW) {

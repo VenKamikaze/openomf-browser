@@ -1,0 +1,133 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- The page around the browser build of OpenOMF. Structure adapted from yquake2-browser web/index.html; the look is
+     this port's own (page.css, doc/browser-port/PLAN.md C6): One Must Fall's console panels, stat bars and chrome. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="Play One Must Fall 2097 in your browser with OpenOMF: robot fights against the computer, a friend at the same keyboard, or someone online by room code.">
+<title>OpenOMF</title>
+<link rel="preload" href="fonts/big-shoulders-display.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/chakra-petch-regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="page.css">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+</head>
+<body>
+<header class="mast">
+  <h1 class="wordmark">OpenOMF</h1>
+  <p class="tag">One Must Fall 2097, in this tab. Nothing to install.</p>
+</header>
+
+<main>
+  <div id="stage">
+    <!-- Before the game starts: an arena from the game's own data (page.js) -->
+    <canvas id="backdrop" width="320" height="200" aria-hidden="true"></canvas>
+    <canvas id="canvas" width="960" height="720" tabindex="-1" aria-label="The game" oncontextmenu="event.preventDefault()"></canvas>
+    <p id="arenaname" aria-hidden="true" hidden></p>
+
+    <div id="overlay">
+      <section class="panel" id="landing" aria-labelledby="status">
+        <div id="meter" class="statbar" hidden>
+          <progress id="progress" max="100" value="0" aria-label="Game data downloaded"></progress>
+        </div>
+        <p id="status" role="status" aria-live="polite">Loading...</p>
+        <p id="note" hidden></p>
+        <button id="start" class="fight" type="button" hidden>Start</button>
+        <div id="online" hidden>
+          <p class="or">Or fight someone online:</p>
+          <div class="online-row">
+            <button id="host" class="steel" type="button">Host a room</button>
+            <form id="joinform" autocomplete="off" novalidate>
+              <label for="joincode">Room code</label>
+              <input id="joincode" name="code" maxlength="80" spellcheck="false" autocapitalize="characters" aria-describedby="joinerror">
+              <button class="steel" type="submit">Join</button>
+            </form>
+          </div>
+          <p id="joinerror" class="error" hidden></p>
+        </div>
+        <p id="device" hidden>This game needs a keyboard or a gamepad. Phones and tablets without one are not supported.</p>
+        <button id="reload" class="steel" type="button" hidden>Reload the page</button>
+      </section>
+    </div>
+
+    <section class="panel sheet" id="keys" aria-labelledby="keys-title" hidden>
+      <h2 id="keys-title">Keys</h2>
+      <p class="lead">The defaults. Change them in the game under Configuration, Player 1 input or Player 2 input.</p>
+      <div class="keycols">
+        <table>
+          <caption>Player 1</caption>
+          <tbody>
+            <tr><th scope="row">Walk</th><td><kbd>&larr;</kbd> <kbd>&rarr;</kbd></td></tr>
+            <tr><th scope="row">Jump</th><td><kbd>&uarr;</kbd></td></tr>
+            <tr><th scope="row">Jump left, right</th><td><kbd>Home</kbd> <kbd>PgUp</kbd></td></tr>
+            <tr><th scope="row">Duck</th><td><kbd>&darr;</kbd></td></tr>
+            <tr><th scope="row">Duck left, right</th><td><kbd>End</kbd> <kbd>PgDn</kbd></td></tr>
+            <tr><th scope="row">Punch</th><td><kbd>Enter</kbd></td></tr>
+            <tr><th scope="row">Kick</th><td><kbd>Right Shift</kbd></td></tr>
+          </tbody>
+        </table>
+        <table>
+          <caption>Player 2</caption>
+          <tbody>
+            <tr><th scope="row">Walk</th><td><kbd>A</kbd> <kbd>D</kbd></td></tr>
+            <tr><th scope="row">Jump</th><td><kbd>W</kbd></td></tr>
+            <tr><th scope="row">Jump left, right</th><td><kbd>Q</kbd> <kbd>E</kbd></td></tr>
+            <tr><th scope="row">Duck</th><td><kbd>X</kbd></td></tr>
+            <tr><th scope="row">Duck left, right</th><td><kbd>Z</kbd> <kbd>C</kbd></td></tr>
+            <tr><th scope="row">Punch</th><td><kbd>Left Ctrl</kbd></td></tr>
+            <tr><th scope="row">Kick</th><td><kbd>Left Shift</kbd></td></tr>
+          </tbody>
+        </table>
+        <table>
+          <caption>Any time</caption>
+          <tbody>
+            <tr><th scope="row">Menu, back</th><td><kbd>Esc</kbd></td></tr>
+            <tr><th scope="row">Screenshot</th><td><kbd>F1</kbd></td></tr>
+            <tr><th scope="row">Full screen</th><td><kbd>F11</kbd></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="lead">Special moves are key combinations: Help in the game's main menu has each robot's.</p>
+      <button class="steel close" type="button" data-close="keys">Back to the game</button>
+    </section>
+
+    <section class="panel sheet" id="files" aria-labelledby="files-title" hidden>
+      <h2 id="files-title">Your files</h2>
+      <p class="lead">Screenshots and match recordings, kept in this browser.</p>
+      <ul id="filelist"></ul>
+      <p id="nofiles" hidden>Nothing yet. Press <kbd>F1</kbd> in the game for a screenshot; matches are recorded as you play them.</p>
+      <button class="steel close" type="button" data-close="files">Back to the game</button>
+    </section>
+  </div>
+
+  <section id="console" class="panel" aria-label="Online play and tools" hidden>
+    <p id="help" hidden>The keyboard goes to the game while the picture has the focus. Click the picture to give it back.</p>
+    <div id="net" class="idle">
+      <p id="netstatus" role="status" aria-live="polite"></p>
+      <p id="netinvite" hidden><a id="netlink" href="#"></a> <button id="netcopy" class="steel small" type="button">Copy invite link</button></p>
+    </div>
+    <div id="ping" hidden>
+      <span class="ping-label">Ping</span>
+      <span class="ping-value"><span id="pingms">--</span><span class="unit"> ms</span></span>
+      <span id="pingbar" class="segments" role="meter" aria-label="Connection quality" aria-valuemin="0" aria-valuemax="5" aria-valuenow="0"><i></i><i></i><i></i><i></i><i></i></span>
+      <span id="pingvia"></span>
+    </div>
+    <div class="tools">
+      <button id="keysbtn" class="steel small" type="button" aria-controls="keys" aria-expanded="false">Keys</button>
+      <button id="filesbtn" class="steel small" type="button" aria-controls="files" aria-expanded="false">Your files</button>
+      <button id="fullscreen" class="steel small" type="button" hidden>Full screen</button>
+    </div>
+  </section>
+</main>
+
+<p id="testinfo" hidden></p>
+<footer>
+  <p>One Must Fall 2097 is freeware from Diversions Entertainment. <a href="https://www.openomf.org/" rel="noopener">OpenOMF</a> is the open source engine that runs it here.</p>
+</footer>
+<script src="config.js"></script>
+<script src="data.js"></script>
+<script src="page.js"></script>
+</body>
+</html>

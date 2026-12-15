@@ -1,8 +1,8 @@
 #ifndef REMAPS_H
 #define REMAPS_H
 
+#include "video/renderers/opengl3/gl_include.h"
 #include "video/vga_remap.h"
-#include <epoxy/gl.h>
 
 typedef struct remaps remaps;
 

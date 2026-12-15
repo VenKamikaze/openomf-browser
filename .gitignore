@@ -27,3 +27,12 @@ test.af
 test.bk
 test.trn
 test.rec
+
+# browser build (scripts/setup-emsdk.sh, fetch-deps.sh, build-wasm.sh)
+build-deps/
+build-web/
+build-headless/
+# native builds (scripts/build-native.sh) and the tests' packages (tests/package.json)
+build-release/
+build-novnet/
+tests/node_modules/

@@ -13,6 +13,7 @@
 #include "game/utils/serial.h"
 #include "game/utils/settings.h"
 #include "platform/time.h"
+#include "platform/web.h"
 #include "utils/allocator.h"
 #include "utils/list.h"
 #include "utils/log.h"
@@ -663,6 +664,7 @@ static int net_controller_count_game_state_clones(controller *ctrl, game_state *
 
 void net_controller_free(controller *ctrl) {
     wtf *data = ctrl->data;
+    web_net_ping(-1);
 
     if(data->trace_file) {
         char buf[255];
@@ -688,29 +690,17 @@ void net_controller_free(controller *ctrl) {
         SDL_RWclose(data->trace_file);
     }
     controller_clear_hooks(ctrl->gs->menu_ctrl);
-    ENetEvent event;
     if(!data->disconnected) {
         if(data->peer == data->lobby) {
             goto done;
         }
+        // Without waiting for the peer to acknowledge (that blocked for up
+        // to 3 s, and in a browser nothing can arrive while it waits): what
+        // is queued goes out, then the disconnect, once. If it is lost, the
+        // peer times out.
         log_debug("closing connection");
-        enet_peer_disconnect_later(data->peer, 0);
-
-        while(enet_host_service(data->host, &event, 3000) > 0) {
-            switch(event.type) {
-                case ENET_EVENT_TYPE_RECEIVE:
-                    enet_packet_destroy(event.packet);
-                    break;
-                case ENET_EVENT_TYPE_DISCONNECT:
-                    log_debug("got disconnect notice");
-                    event.peer->data = NULL;
-                    // peer has acknowledged the disconnect
-                    goto done;
-                    break;
-                default:
-                    break;
-            }
-        }
+        enet_host_flush(data->host);
+        enet_peer_disconnect_now(data->peer, 0);
     }
 done:
     if(data->host && !data->lobby) {
@@ -953,6 +943,8 @@ int net_controller_tick(controller *ctrl, uint32_t ticks0, ctrl_event **ev) {
                             } else {
                                 ctrl->rtt = avg_rtt(data) * game_state_ms_per_dyntick(ctrl->gs);
                             }
+                            // The page's ping meter: the arena's number (arena.c shows rtt / 2).
+                            web_net_ping(ctrl->rtt / 2);
                             data->outstanding_hb = 0;
                             data->last_hb = ticks;
                         } else {
@@ -1102,6 +1094,7 @@ int net_controller_tick(controller *ctrl, uint32_t ticks0, ctrl_event **ev) {
                 if(event.peer == data->peer) {
                     log_debug("opponent peer disconnected!");
                     data->disconnected = 1;
+                    web_net_ping(-1); // no opponent, no ping (the page's meter goes)
                     data->synchronized = false;
                     data->winner = arena_is_over(ctrl->gs->sc);
                     if(data->winner == -1 && data->gs_bak) {
@@ -1187,6 +1180,7 @@ int net_controller_tick(controller *ctrl, uint32_t ticks0, ctrl_event **ev) {
         } else {
             log_debug("peer is null~");
             data->disconnected = 1;
+            web_net_ping(-1);
             controller_close(ctrl, ev);
         }
     }

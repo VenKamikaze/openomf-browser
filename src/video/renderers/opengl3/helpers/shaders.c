@@ -5,6 +5,7 @@
 #include "utils/str.h"
 
 #include <stdbool.h>
+#include <string.h>
 
 static void print_log(const char *buffer, long len, const char *header) {
     str log;
@@ -68,7 +69,28 @@ static bool load_shader(GLuint program_id, GLenum shader_type, const char *shade
     const char *c_str = str_c(&shader_source);
 
     GLuint shader = glCreateShader(shader_type);
+#ifdef __EMSCRIPTEN__
+    // The shaders are GLSL 330; GLSL ES 3.00 differs only in its #version line
+    // and in needing default precisions. Swap the first line for those, and
+    // keep the line numbers of compile errors matching the file.
+    static const char *es_preamble = "#version 300 es\n"
+                                     "precision highp float;\n"
+                                     "precision highp int;\n"
+                                     "precision highp sampler2D;\n"
+                                     "precision highp usampler2D;\n"
+                                     "#line 2\n";
+    const char *body = strchr(c_str, '\n');
+    if(strncmp(c_str, "#version", 8) != 0 || body == NULL) {
+        log_error("Shader %s does not start with a #version line", shader_file);
+        glDeleteShader(shader);
+        str_free(&shader_source);
+        return false;
+    }
+    const char *sources[2] = {es_preamble, body + 1};
+    glShaderSource(shader, 2, sources, NULL);
+#else
     glShaderSource(shader, 1, &c_str, NULL);
+#endif
     glCompileShader(shader);
 
     str_free(&shader_source);

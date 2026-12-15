@@ -156,7 +156,22 @@ int mainmenu_create(scene *scene) {
         component_action(gui_frame_find(local->frame, NETWORK_LISTEN_BUTTON_ID), ACT_PUNCH, CTRL_TYPE_KEYBOARD);
     } else if(scene->gs->net_mode == NET_MODE_LOBBY) {
         component_action(gui_frame_find(local->frame, NETWORK_BUTTON_ID), ACT_PUNCH, CTRL_TYPE_KEYBOARD);
-        component_action(gui_frame_find(local->frame, NETWORK_LOBBY_BUTTON_ID), ACT_PUNCH, CTRL_TYPE_KEYBOARD);
+        // No lobby in the browser (the button is not there).
+        component *lobby = gui_frame_find(local->frame, NETWORK_LOBBY_BUTTON_ID);
+        if(lobby) {
+            component_action(lobby, ACT_PUNCH, CTRL_TYPE_KEYBOARD);
+        }
+    } else if(scene->gs->net_mode == NET_MODE_ROOM) {
+        component_action(gui_frame_find(local->frame, NETWORK_BUTTON_ID), ACT_PUNCH, CTRL_TYPE_KEYBOARD);
+#ifdef __EMSCRIPTEN__
+        component_action(gui_frame_find(local->frame, NETWORK_LISTEN_BUTTON_ID), ACT_PUNCH, CTRL_TYPE_KEYBOARD);
+#else
+        // Only there with a relay set (main.c asks for one with --listen).
+        component *room = gui_frame_find(local->frame, NETWORK_ROOM_BUTTON_ID);
+        if(room) {
+            component_action(room, ACT_PUNCH, CTRL_TYPE_KEYBOARD);
+        }
+#endif
     }
 
     // clear it, so this only happens the first time

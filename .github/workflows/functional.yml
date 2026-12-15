@@ -20,6 +20,8 @@ jobs:
       clang-version: '22'
     steps:
     - uses: actions/checkout@v7
+      with:
+        submodules: true
 
     - name: Install dependencies
       uses: Eeems-Org/apt-cache-action@v1.5

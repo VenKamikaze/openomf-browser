@@ -121,6 +121,7 @@ typedef struct {
     char *net_lobby_address;
     char *trace_file;
     char *net_username;
+    char *net_relay_udp; // native: the vnet relay's UDP "host:port" (rooms)
     int net_connect_port;
     int net_listen_port_start;
     int net_listen_port_end;

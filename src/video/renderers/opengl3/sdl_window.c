@@ -2,13 +2,19 @@
 #include "game/utils/version.h"
 #include "utils/log.h"
 
-#include <epoxy/gl.h>
+#include "video/renderers/opengl3/gl_include.h"
 #include <stdio.h>
 
 bool create_gl_context(SDL_GLContext **context, SDL_Window *window) {
     SDL_GLContext *ctx = SDL_GL_CreateContext(window);
     if(ctx == NULL) {
+#ifdef __EMSCRIPTEN__
+        log_error("This browser cannot give the game WebGL 2 (%s). Try an up-to-date browser, or turn on hardware "
+                  "acceleration.",
+                  SDL_GetError());
+#else
         log_error("Could not acquire OpenGL context: %s", SDL_GetError());
+#endif
         return false;
     }
     log_info("OpenGL context acquired!");
@@ -170,10 +176,18 @@ bool create_window(SDL_Window **window, const video_mode *mode) {
     char title[32];
     snprintf(title, 32, "OpenOMF v%s", get_version_string());
 
+#ifdef __EMSCRIPTEN__
+    // Request OpenGL ES 3.0, which is WebGL 2. The shader loader adapts the
+    // GLSL 330 shaders to GLSL ES 3.00.
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+#else
     // Request OpenGL 3.3 core context. This also gives us GLSL 330.
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+#endif
 
     // RGBA8888
     SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
@@ -242,6 +256,12 @@ bool resize_window(SDL_Window *window, const video_mode *mode) {
 }
 
 bool set_vsync(bool enable) {
+#ifdef __EMSCRIPTEN__
+    // The browser paces frames with requestAnimationFrame, and SDL cannot set
+    // a swap interval before the main loop runs.
+    log_info("VSYNC is managed by the browser.");
+    return true;
+#endif
     // If we don't want to enable vsync, just log and okay out.
     if(!enable) {
         log_info("VSYNC is disabled!");

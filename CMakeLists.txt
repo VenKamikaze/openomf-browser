@@ -19,6 +19,7 @@ OPTION(USE_NATPMP "Use natpmp for port forwarding" ON)
 OPTION(USE_ARGTABLE "Use argtable for parsing commandline arguments" ON)
 OPTION(USE_CONFUSE "Use confuse for config file persistence" ON)
 OPTION(USE_ZIP "Use zip (required for mods)" ON)
+OPTION(USE_VNET "Use ENet and vnet from the ext/ submodules (required for the browser build)" ON)
 
 if(MIN_LIB_BUILD)
     message(STATUS "Building with minimal deps (for CI check)")
@@ -62,6 +63,25 @@ if(ENABLE_MODMANAGER AND NOT USE_ZIP)
 endif()
 
 project(OpenOMF C)
+
+# The browser build (scripts/build-wasm.sh, doc/browser-port/PLAN.md D1).
+if(EMSCRIPTEN)
+    foreach(OPT USE_MINIUPNPC USE_NATPMP USE_OPUSFILE USE_TOOLS USE_TESTS ENABLE_MODMANAGER)
+        if(${OPT})
+            message(FATAL_ERROR "The browser build needs -D${OPT}=OFF (scripts/build-wasm.sh sets it)")
+        endif()
+    endforeach()
+    if(NOT USE_VNET)
+        message(FATAL_ERROR "The browser build needs -DUSE_VNET=ON: ENet can only reach the network through vnet there")
+    endif()
+    # A node program instead of the page's game, to play RECs under node with
+    # the host's files (tests/determinism/run.sh): the null renderer and audio
+    # (Debug), no page, no packaged files.
+    option(OMF_WASM_HEADLESS "Build a headless openomf for node (tests only)" OFF)
+    if(OMF_WASM_HEADLESS AND NOT (OMF_VIDEO_RENDERERS STREQUAL "null" AND OMF_AUDIO_BACKENDS STREQUAL "null"))
+        message(FATAL_ERROR "OMF_WASM_HEADLESS needs -DOMF_VIDEO_RENDERERS=null -DOMF_AUDIO_BACKENDS=null")
+    endif()
+endif()
 
 # Build capabilities are configured by the caller (e.g. a CI toolchain job).
 # Defaults preserve the existing desktop configuration.
@@ -282,7 +302,9 @@ omf_target_precompile_headers(openomf_core PUBLIC
     "<enet/enet.h>"
 )
 if(OMF_USE_OPENGL_RENDERER)
-    omf_target_precompile_headers(openomf_core PUBLIC "<epoxy/gl.h>")
+    omf_target_precompile_headers(openomf_core PUBLIC
+        "${CMAKE_SOURCE_DIR}/src/video/renderers/opengl3/gl_include.h"
+    )
 endif()
 # Match all variants of GCC and Clang.
 if(CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "GNU")
@@ -336,6 +358,10 @@ endif()
 
 if(USE_CONFUSE)
     target_link_libraries(openomf_core PUBLIC openomf::confuse)
+endif()
+
+if(USE_VNET)
+    target_link_libraries(openomf_core PUBLIC openomf::vnet)
 endif()
 
 list(APPEND CORELIBS openomf_core)
@@ -407,6 +433,10 @@ set(TOOL_TARGET_NAMES)
 if(BUILD_LANGUAGES OR USE_TOOLS)
     add_executable(languagetool tools/languagetool/main.c)
     list(APPEND TOOL_TARGET_NAMES languagetool)
+    if(EMSCRIPTEN)
+        # Run at build time under node (BuildLanguages.cmake), with the host's files.
+        target_link_options(languagetool PRIVATE -sENVIRONMENT=node -sNODERAWFS=1 -sEXIT_RUNTIME=1)
+    endif()
 endif()
 if (USE_TOOLS)
     add_executable(bktool tools/bktool/main.c
@@ -522,6 +552,78 @@ foreach(TARGET ${TOOL_TARGET_NAMES})
         target_link_libraries(${TARGET} PRIVATE openomf::epoxy)
     endif()
 endforeach()
+
+# The browser build: the site in build-web/site, that is the page (web/) and
+# openomf.{js,wasm,data} next to it (doc/browser-port/PLAN.md, C2). The page
+# loads openomf.js, prepares the files and starts the game from a click
+# (createOpenOMF(Module), then Module.callMain).
+if(EMSCRIPTEN AND OMF_WASM_HEADLESS)
+    # Runs the native game loop (engine_run, not the browser's main loop);
+    # tests/determinism/node-env.js passes the host's environment through.
+    target_compile_definitions(openomf_core PUBLIC OMF_WASM_HEADLESS)
+    target_compile_definitions(openomf PRIVATE OMF_WASM_HEADLESS)
+    target_link_options(openomf PRIVATE
+        -sENVIRONMENT=node
+        -sNODERAWFS=1
+        -sEXIT_RUNTIME=1
+        -sALLOW_MEMORY_GROWTH=1
+        -sSTACK_SIZE=1MB
+        -sEXPORTED_RUNTIME_METHODS=ENV
+        "SHELL:--pre-js ${CMAKE_SOURCE_DIR}/tests/determinism/node-env.js"
+    )
+    set_property(TARGET openomf APPEND PROPERTY LINK_DEPENDS "${CMAKE_SOURCE_DIR}/tests/determinism/node-env.js")
+elseif(EMSCRIPTEN)
+    set(OMF_SITE_DIR "${CMAKE_BINARY_DIR}/site")
+    set_target_properties(openomf PROPERTIES
+        SUFFIX ".js"
+        RUNTIME_OUTPUT_DIRECTORY "${OMF_SITE_DIR}"
+    )
+    target_link_options(openomf PRIVATE
+        -sMIN_WEBGL_VERSION=2
+        -sMAX_WEBGL_VERSION=2
+        -sALLOW_MEMORY_GROWTH=1
+        -sSTACK_SIZE=1MB
+        -sENVIRONMENT=web
+        -sMODULARIZE=1
+        -sEXPORT_NAME=createOpenOMF
+        -sINVOKE_RUN=0
+        -sEXIT_RUNTIME=1
+        -sEXPORTED_RUNTIME_METHODS=FS,ENV,IDBFS,callMain
+        -lidbfs.js
+        # Packaged files (D7): the engine's own resources at /omf/resources
+        # (the language files are added by BuildLanguages.cmake, the game
+        # data joins them at run time), the shaders at /omf/shaders.
+        "SHELL:--preload-file ${CMAKE_SOURCE_DIR}/resources/openomf.bk@/omf/resources/openomf.bk"
+        "SHELL:--preload-file ${CMAKE_SOURCE_DIR}/resources/gamecontrollerdb/gamecontrollerdb.txt@/omf/resources/gamecontrollerdb.txt"
+        "SHELL:--preload-file ${CMAKE_SOURCE_DIR}/shaders@/omf/shaders"
+    )
+    # Relink when a packaged file changes.
+    file(GLOB OMF_PACKAGED_SHADERS CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/shaders/*" "${CMAKE_SOURCE_DIR}/shaders/*/*")
+    set_property(TARGET openomf APPEND PROPERTY LINK_DEPENDS
+        ${OMF_PACKAGED_SHADERS}
+        "${CMAKE_SOURCE_DIR}/resources/openomf.bk"
+        "${CMAKE_SOURCE_DIR}/resources/gamecontrollerdb/gamecontrollerdb.txt"
+    )
+
+    # The page, copied next to the game. A deployed site edits its own copy
+    # of config.js, not this one, which a build overwrites whenever
+    # web/config.js has changed.
+    set(OMF_PAGE_FILES
+        index.html page.css config.js data.js page.js ticker.js favicon.svg
+        fonts/big-shoulders-display.woff2 fonts/chakra-petch-regular.woff2 fonts/chakra-petch-semibold.woff2
+        fonts/chakra-petch-bold.woff2 fonts/OFL-BigShouldersDisplay.txt fonts/OFL-ChakraPetch.txt)
+    set(OMF_PAGE_OUTPUTS "")
+    foreach(page_file ${OMF_PAGE_FILES})
+        add_custom_command(
+            OUTPUT "${OMF_SITE_DIR}/${page_file}"
+            COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_SOURCE_DIR}/web/${page_file}" "${OMF_SITE_DIR}/${page_file}"
+            DEPENDS "${CMAKE_SOURCE_DIR}/web/${page_file}"
+            COMMENT "Copying web/${page_file}"
+        )
+        list(APPEND OMF_PAGE_OUTPUTS "${OMF_SITE_DIR}/${page_file}")
+    endforeach()
+    add_custom_target(openomf_page ALL DEPENDS ${OMF_PAGE_OUTPUTS})
+endif()
 
 # Testing stuff
 if(CUNIT_FOUND)

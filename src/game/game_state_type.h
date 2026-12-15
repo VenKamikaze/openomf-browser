@@ -29,7 +29,8 @@ enum
     NET_MODE_NONE,
     NET_MODE_SERVER,
     NET_MODE_CLIENT,
-    NET_MODE_LOBBY
+    NET_MODE_LOBBY,
+    NET_MODE_ROOM // --listen with a relay: host a room (the main menu opens it)
 };
 
 typedef struct scene_t scene;

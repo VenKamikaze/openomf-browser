@@ -18,13 +18,11 @@ uniform usampler2D atlas;
 // X axis is the source palette index, Y axis selects one of 19 remap tables.
 uniform usampler2D remaps;
 
-in vec4 gl_FragCoord;
-
 // for info about these options, see renderer_options in video/enums.h
-bool SPRITE_REMAP = (options & 1u) != 0u;
-bool SPRITE_SHADOWMASK = (options & 2u) != 0u;
-bool SPRITE_INDEX_ADD = (options & 4u) != 0u;
-bool SPRITE_TRANSLUCENT = (options & 8u) != 0u;
+#define SPRITE_REMAP ((options & 1u) != 0u)
+#define SPRITE_SHADOWMASK ((options & 2u) != 0u)
+#define SPRITE_INDEX_ADD ((options & 4u) != 0u)
+#define SPRITE_TRANSLUCENT ((options & 8u) != 0u)
 
 const float PHI = 1.61803398874989484820459;
 const float ATLAS_H = 2048.0;
@@ -34,7 +32,7 @@ float noise(in vec2 v) {
     // OMF had a fairly random offset for each row, because
     // they applied their noise row by row.
     // they then changed the threshold by 0x6b for each subsequent X.
-    return fract(tan(10 * PHI * v.y) + (float(0x6b) * v.x) / 256.0);
+    return fract(tan(10.0 * PHI * v.y) + (float(0x6b) * v.x) / 256.0);
 }
 
 // Encode a palette index into the paletted framebuffer (GL_RGBA16).
@@ -50,6 +48,9 @@ float noise(in vec2 v) {
 //   G: (remap_offset + remap_rounds * 19 [+ index]) / 255.0 -- decoded by rgba.frag
 //   B: translucent sprite palette index + 1 (0 = none) / 1023.0
 //   A: additive index (index * 60) / 1023.0
+//
+// A normalized target clamps each channel to [0, 1] on write and a float target
+// (the browser build's GL_RGBA16F) does not, so main() clamps explicitly.
 vec4 handle(int index) {
     if (SPRITE_TRANSLUCENT) {
         // In arenas, only indexes < 0x80 are brightness ramps (16 colors per ramp)
@@ -72,7 +73,7 @@ vec4 handle(int index) {
 
 void main() {
     // Don't render if we're decimating due to opacity
-    float decimate_limit = opacity / 255.0;
+    float decimate_limit = float(opacity) / 255.0;
     float decimate_value = noise(gl_FragCoord.xy);
     if (decimate_value > decimate_limit) {
         discard;
@@ -83,7 +84,7 @@ void main() {
         int coverage = 0;
         for(int y = 0; y < 4; y++) {
             float offset = float(y - 1) / ATLAS_H;
-            uvec4 texel = textureLod(atlas, tex_coord + vec2(0, offset), 0);
+            uvec4 texel = textureLod(atlas, tex_coord + vec2(0, offset), 0.0);
             int index = int(texel.r);
             coverage += int(index != transparency_index);
         }
@@ -93,12 +94,12 @@ void main() {
             discard;
         }
 
-        color = handle(coverage);
+        color = clamp(handle(coverage), 0.0, 1.0);
         return;
     }
 
 
-    uvec4 texel = textureLod(atlas, tex_coord, 0);
+    uvec4 texel = textureLod(atlas, tex_coord, 0.0);
 
     // Don't render if it's transparent pixel
     int index = int(texel.r);
@@ -117,5 +118,5 @@ void main() {
         index = int(remap.r);
     }
 
-    color = handle(index);
+    color = clamp(handle(index), 0.0, 1.0);
 }

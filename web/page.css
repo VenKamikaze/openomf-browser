@@ -1,0 +1,550 @@
+/* SPDX-License-Identifier: MIT */
+/* The look of the page around OpenOMF (doc/browser-port/PLAN.md, C6 and D13). Every colour is One Must Fall's own,
+   taken from its screens: the title emblem (chrome letters on a stippled blood-red plate in a steel rim, green eyes)
+   and the pilot and robot screens (blue grid panels in green frames, green stat bars, yellow for what is picked).
+   The page borrows that language instead of a generic "game" look:
+   - an arena from the game's data fills the picture before the start, and lights up once the data is ready;
+   - panels are the game's blue grid panels; progress and ping are its stat bars;
+   - chrome on a red plate means One Must Fall itself: the wordmark and the button that starts the game. */
+
+@font-face {
+  font-family: "Big Shoulders Display";
+  src: url("fonts/big-shoulders-display.woff2") format("woff2");
+  font-weight: 600 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Chakra Petch";
+  src: url("fonts/chakra-petch-regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Chakra Petch";
+  src: url("fonts/chakra-petch-semibold.woff2") format("woff2");
+  font-weight: 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Chakra Petch";
+  src: url("fonts/chakra-petch-bold.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+
+:root {
+  /* the void: the game's own black */
+  --void: #000000;
+  /* the emblem's plate */
+  --plate: #410000;
+  --plate-deep: #300000;
+  --blood: #9a0808;
+  /* chrome and steel: the emblem's letters and rim */
+  --chrome-hi: #f1f3f6;
+  --chrome: #dbdfe3;
+  --chrome-mid: #a2aaba;
+  --steel: #415169;
+  --steel-deep: #1d2533;
+  /* the pilot screens' panels */
+  --console: #00009e;
+  --console-deep: #000051;
+  /* phosphor green: frames, labels, bars */
+  --green: #00df00;
+  --green-mid: #009e00;
+  --green-dim: #005d00;
+  /* what is picked, and the keyboard focus */
+  --pick: #ffff00;
+  --warn: #ff6a5c;
+
+  --display: "Big Shoulders Display", "Arial Narrow", Impact, sans-serif;
+  --body: "Chakra Petch", "Segoe UI", system-ui, sans-serif;
+  /* the picture's width: 4:3, as large as the window allows under the masthead and the console */
+  --stage-w: min(100%, calc((100vh - 232px) * 4 / 3), 1200px);
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+/* hidden means hidden, whatever display a rule below gives the element */
+[hidden] { display: none !important; }
+
+html { background: var(--void); }
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0 16px;
+  background: var(--void);
+  color: var(--chrome);
+  font: 400 1rem/1.5 var(--body);
+}
+
+/* ---- The masthead: a nameplate after the game's emblem ----------------------------------------------------------- */
+
+.mast {
+  width: var(--stage-w);
+  min-width: 320px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  padding: 14px 0 12px;
+}
+.wordmark {
+  position: relative;
+  margin: 0;
+  padding: 4px 30px 2px;
+  font: 900 clamp(2.2rem, 4.6vw, 3.25rem)/1 var(--display);
+  letter-spacing: .015em;
+  /* the steel rim, then the plate inside it (::before), then the chrome letters (::after) */
+  background: linear-gradient(180deg, var(--chrome) 0%, var(--steel) 55%, var(--chrome-mid) 100%);
+  clip-path: polygon(0 50%, 18px 0, calc(100% - 18px) 0, 100% 50%, calc(100% - 18px) 100%, 18px 100%);
+  color: transparent;
+  user-select: none;
+}
+.wordmark::before {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  clip-path: polygon(0 50%, 16px 0, calc(100% - 16px) 0, 100% 50%, calc(100% - 16px) 100%, 16px 100%);
+  /* the emblem's stipple: two offset dot grids on the dark red */
+  background:
+    radial-gradient(circle at 1px 1px, rgba(154, 8, 8, .9) .9px, transparent 1.3px) 0 0 / 4px 4px,
+    radial-gradient(circle at 1px 1px, rgba(30, 0, 0, .9) .9px, transparent 1.3px) 2px 2px / 4px 4px,
+    var(--plate);
+}
+.wordmark::after {
+  content: "OpenOMF";
+  content: "OpenOMF" / "";
+  position: absolute;
+  inset: 4px 30px 2px;
+  background: linear-gradient(180deg, #ffffff 0%, var(--chrome) 40%, #6d7a8c 52%, var(--chrome-mid) 66%, var(--chrome-hi) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 2px 0 var(--plate-deep));
+}
+.tag {
+  margin: 0;
+  color: var(--chrome-mid);
+  font-size: 1.05rem;
+}
+
+/* ---- The stage: the picture -------------------------------------------------------------------------------------- */
+
+main {
+  width: var(--stage-w);
+  min-width: 320px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+/* The picture keeps the game's 4:3 shape. SDL follows the canvas's CSS size. */
+#stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  flex-shrink: 0;
+  margin-top: 3px;
+  background: var(--void);
+  box-shadow: 0 18px 60px rgba(154, 8, 8, .22);
+}
+/* A steel rim, as the emblem's: outside the stage, so that the picture keeps exactly the stage's 4:3 size */
+#stage::before {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  z-index: 4;
+  pointer-events: none;
+  border: 3px solid;
+  border-image: linear-gradient(180deg, var(--chrome-mid), var(--steel) 45%, var(--steel-deep) 55%, var(--chrome-mid)) 1;
+}
+#stage:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  margin: 0;
+  box-shadow: none;
+}
+#stage:fullscreen::before { display: none; }
+/* Out of the flow, so that the canvas's own size (which SDL sets from this one) never feeds back into the stage's. */
+#canvas, #backdrop {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+  image-rendering: pixelated;
+}
+#stage:not(.running) #canvas { visibility: hidden; }
+#stage.running #backdrop, #stage.running #arenaname { display: none; }
+
+/* The arena behind the start panel: dark until the data is ready, then its lights come up (once). */
+#backdrop { filter: brightness(0); }
+#stage.lit #backdrop {
+  filter: brightness(.62) saturate(1.08);
+  animation: lights-up 1.3s ease-out;
+}
+@keyframes lights-up {
+  0%   { filter: brightness(0); }
+  12%  { filter: brightness(.7); }
+  16%  { filter: brightness(.08); }
+  30%  { filter: brightness(.75); }
+  34%  { filter: brightness(.2); }
+  100% { filter: brightness(.62) saturate(1.08); }
+}
+/* the game's own CRT lines, faintly, over the arena only */
+#stage:not(.running)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(180deg, transparent 0 2px, rgba(0, 0, 0, .28) 2px 3px);
+}
+#arenaname {
+  position: absolute;
+  left: 14px;
+  bottom: 10px;
+  z-index: 1;
+  margin: 0;
+  color: var(--chrome-mid);
+  font: 600 .95rem/1 var(--body);
+  text-shadow: 0 1px 2px var(--void);
+}
+#arenaname[hidden] { display: none; }
+
+#overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+#overlay[hidden] { display: none; }
+
+/* ---- Panels: the game's blue grid in a double green frame -------------------------------------------------------- */
+
+.panel {
+  color: var(--chrome);
+  background-color: var(--console-deep);
+  background-image:
+    linear-gradient(var(--console) 1px, transparent 1px),
+    linear-gradient(90deg, var(--console) 1px, transparent 1px);
+  background-size: 12px 12px;
+  background-position: -1px -1px;
+  border: 2px solid var(--green);
+  box-shadow: inset 0 0 0 3px var(--console-deep), inset 0 0 0 4px var(--green-dim), 0 8px 30px rgba(0, 0, 0, .7);
+}
+
+#landing {
+  width: min(100%, 31rem);
+  max-height: 100%;
+  overflow: auto;
+  padding: 22px 26px 24px;
+  text-align: center;
+}
+#landing p { margin: .45em 0; white-space: pre-line; }
+#status {
+  color: var(--green);
+  font-weight: 600;
+  font-size: 1.1rem;
+}
+#status.error { color: var(--warn); }
+#note, #device { color: var(--chrome); font-size: .95rem; }
+.error { color: var(--warn); }
+
+/* A stat bar, as POWER and AGILITY on the pilot screen */
+.statbar { margin: 2px 0 10px; }
+.statbar[hidden] { display: none; }
+progress {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 16px;
+  border: 2px solid var(--green);
+  background: #001400;
+  color: var(--green);
+}
+progress::-webkit-progress-bar { background: #001400; }
+progress::-webkit-progress-value {
+  background: linear-gradient(180deg, #6dff6d 0, var(--green) 30%, var(--green-mid) 100%);
+  transition: width .2s linear;
+}
+progress::-moz-progress-bar { background: linear-gradient(180deg, #6dff6d 0, var(--green) 30%, var(--green-mid) 100%); }
+
+/* ---- Buttons ----------------------------------------------------------------------------------------------------- */
+
+button {
+  font: inherit;
+  cursor: pointer;
+}
+button[hidden] { display: none; }
+
+/* The button that starts the game: chrome letters on the emblem's plate, in a steel rim */
+button.fight {
+  display: block;
+  margin: 16px auto 4px;
+  min-width: 13rem;
+  padding: 6px 40px 4px;
+  font: 800 2.6rem/1.1 var(--display);
+  letter-spacing: .03em;
+  color: var(--chrome-hi);
+  text-shadow: 0 2px 0 var(--plate-deep), 0 0 14px rgba(255, 80, 60, .45);
+  background:
+    radial-gradient(circle at 1px 1px, rgba(154, 8, 8, .95) .9px, transparent 1.3px) 0 0 / 4px 4px,
+    linear-gradient(180deg, #5a0000, var(--plate) 60%, var(--plate-deep));
+  border: 3px solid;
+  border-image: linear-gradient(180deg, var(--chrome), var(--steel) 50%, var(--chrome-mid)) 1;
+  box-shadow: 0 0 0 1px var(--void), 0 6px 18px rgba(154, 8, 8, .45);
+}
+button.fight:hover {
+  color: #ffffff;
+  background:
+    radial-gradient(circle at 1px 1px, rgba(200, 20, 16, .95) .9px, transparent 1.3px) 0 0 / 4px 4px,
+    linear-gradient(180deg, #700404, #520000 60%, var(--plate-deep));
+}
+button.fight:active { transform: translateY(1px); }
+
+/* Everything else: brushed steel */
+button.steel {
+  margin: 6px 4px 0;
+  padding: 7px 16px;
+  color: #ffffff;
+  font-weight: 600;
+  background: linear-gradient(180deg, #6a7689, #3a4558 55%, #2a3342);
+  border: 1px solid var(--chrome-mid);
+  border-bottom-color: var(--steel-deep);
+  border-radius: 2px;
+}
+button.steel:hover { background: linear-gradient(180deg, #7d8a9e, #48546a 55%, #343e50); }
+button.steel.small { margin: 0; padding: 4px 12px; font-size: .92rem; }
+button.steel[aria-expanded="true"] { border-color: var(--green); color: #6dff6d; }
+
+:focus-visible { outline: 3px solid var(--pick); outline-offset: 2px; }
+#canvas:focus-visible { outline: none; }
+
+/* ---- Online: host, or join by code ------------------------------------------------------------------------------- */
+
+#online { margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--green-dim); }
+#online[hidden] { display: none; }
+#online .or { color: var(--green); font-weight: 600; }
+.online-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 10px 18px;
+}
+.online-row button.steel { margin: 0; }
+#joinform {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+#joinform label {
+  align-self: center;
+  color: var(--chrome);
+  font-size: .95rem;
+}
+#joincode {
+  /* six of the widest letters with their spacing, the padding and the frame */
+  width: calc(6 * .92em + 26px);
+  padding: 2px 8px 0 10px;
+  font: 800 1.7rem/1.15 var(--display);
+  letter-spacing: .2em;
+  text-transform: uppercase;
+  color: var(--pick);
+  background: var(--void);
+  border: 2px solid var(--green);
+  border-radius: 0;
+}
+
+/* ---- The console under the picture: the room, the ping, the tools ------------------------------------------------ */
+
+#console {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px 22px;
+  margin-top: 13px;
+  padding: 10px 14px;
+  min-height: 64px;
+}
+#console[hidden] { display: none; }
+#net { grid-column: 1; min-width: 0; }
+#netinvite[hidden], #ping[hidden] { display: none; }
+/* No room: the live region stays rendered (so that its first words are announced), but takes no room */
+#net.idle {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+#net p { margin: 0; }
+#netstatus { color: var(--chrome); }
+#netstatus.error { color: var(--warn); }
+#netstatus .code {
+  font: 800 1.9rem/1 var(--display);
+  letter-spacing: .16em;
+  color: var(--pick);
+  vertical-align: -.12em;
+}
+#netinvite { margin-top: 4px !important; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+#netlink {
+  color: var(--green);
+  overflow-wrap: anywhere;
+  font-size: .92rem;
+}
+
+#ping {
+  grid-column: 2;
+  display: grid;
+  grid-template-columns: auto auto;
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 10px;
+}
+.ping-label { color: var(--green); font-weight: 600; }
+.ping-value {
+  font: 800 2rem/1 var(--display);
+  color: var(--chrome-hi);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.ping-value .unit { font: 600 .9rem var(--body); color: var(--chrome-mid); }
+#pingvia { grid-column: 1 / 3; color: var(--chrome-mid); font-size: .82rem; }
+/* five bars, filled from the left, coloured by how good the connection is */
+.segments { display: inline-flex; gap: 3px; }
+.segments i {
+  display: block;
+  width: 9px;
+  height: 18px;
+  border: 1px solid var(--green-dim);
+  background: #001400;
+}
+.segments i.on { background: linear-gradient(180deg, #6dff6d, var(--green) 35%, var(--green-mid)); border-color: var(--green); }
+.segments.fair i.on { background: var(--pick); border-color: #fff27a; }
+.segments.poor i.on { background: var(--warn); border-color: #ff9d94; }
+
+.tools { grid-column: 3; display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+
+#help { grid-column: 1; margin: 0; color: var(--chrome); font-size: .92rem; }
+#help[hidden] { display: none; }
+
+/* ---- Sheets over the picture: keys, files ------------------------------------------------------------------------ */
+
+.sheet {
+  /* a calmer grid under longer text */
+  background-image:
+    linear-gradient(#00007a 1px, transparent 1px),
+    linear-gradient(90deg, #00007a 1px, transparent 1px);
+  position: absolute;
+  top: 5%;
+  left: 5%;
+  right: 5%;
+  max-height: 90%;
+  z-index: 3;
+  overflow: auto;
+  padding: 18px 24px 22px;
+}
+.sheet[hidden] { display: none; }
+.sheet h2 {
+  margin: 0 0 4px;
+  font: 800 2rem/1.1 var(--display);
+  color: var(--chrome-hi);
+  letter-spacing: .02em;
+}
+.sheet .lead { margin: 4px 0 12px; color: var(--chrome); max-width: 60ch; }
+.keycols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  align-items: start;
+  gap: 6px 26px;
+}
+.keycols table { border-collapse: collapse; width: 100%; }
+.keycols caption {
+  text-align: left;
+  color: var(--green);
+  font-weight: 700;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--green-dim);
+}
+.keycols th {
+  text-align: left;
+  font-weight: 400;
+  color: var(--chrome-mid);
+  padding: 4px 12px 4px 0;
+  white-space: nowrap;
+  vertical-align: top;
+}
+.keycols td { padding: 4px 0; vertical-align: top; white-space: nowrap; }
+kbd {
+  display: inline-block;
+  min-width: 1.7em;
+  padding: 0 5px;
+  font: 600 .85em/1.55 var(--body);
+  text-align: center;
+  color: #ffffff;
+  background: linear-gradient(180deg, #6a7689, #2a3342);
+  border: 1px solid var(--chrome-mid);
+  border-bottom-width: 3px;
+  border-radius: 2px;
+}
+.sheet .close { margin-top: 14px; }
+
+#filelist { list-style: none; margin: 0; padding: 0; }
+#filelist li {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--green-dim);
+}
+#filelist a { color: var(--green); font-weight: 600; overflow-wrap: anywhere; }
+#filelist .meta { color: var(--chrome-mid); white-space: nowrap; }
+
+/* ---- The rest ---------------------------------------------------------------------------------------------------- */
+
+#testinfo { color: var(--chrome-mid); font: 12px var(--body); }
+footer {
+  width: var(--stage-w);
+  min-width: 320px;
+  margin-top: auto;
+  padding: 18px 0 14px;
+  color: var(--chrome-mid);
+  font-size: .85rem;
+}
+a { color: var(--green); }
+a:hover { color: #6dff6d; }
+
+@media (max-width: 700px) {
+  :root { --stage-w: 100%; }
+  #console { grid-template-columns: 1fr; }
+  #help, #net, #ping, .tools { grid-column: 1; }
+  .tools { justify-content: flex-start; }
+  button.fight { font-size: 1.8rem; margin-top: 8px; padding: 4px 28px 2px; }
+  #arenaname { display: none; }
+  #overlay { padding: 6px; }
+  #landing { padding: 12px 14px 14px; font-size: .92rem; }
+  #landing p { margin: .25em 0; }
+  #online { margin-top: 10px; padding-top: 8px; }
+  #joincode { font-size: 1.35rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #stage.lit #backdrop { animation: none; }
+  progress::-webkit-progress-value { transition: none; }
+}
+
+/* Whole pixels, a multiple of 4, so that the 4:3 picture has a whole height too (a sharper picture). Only where the
+   browser has round(): elsewhere a width with an unknown function inside var() would fall back to auto, not to the
+   line above. Last in the file, so that it wins over the widths above. */
+@supports (width: round(down, 1px, 1px)) {
+  .mast, main, footer { width: round(down, var(--stage-w), 4px); }
+}

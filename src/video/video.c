@@ -172,7 +172,12 @@ video_mode video_mode_from_settings(const settings_video *v) {
         .screen_w = v->screen_w,
         .screen_h = v->screen_h,
         .refresh_rate = v->refresh_rate,
+#ifdef __EMSCRIPTEN__
+        // The page owns full screen in the browser (web/page.js): the game's window is always the page's canvas.
+        .fs_mode = FULLSCREEN_OFF,
+#else
         .fs_mode = fullscreen_mode_from_int(v->fs_mode),
+#endif
         .vsync = v->vsync,
         .aspect = v->aspect,
         .framerate_limit = v->framerate_limit,
