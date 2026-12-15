@@ -44,11 +44,23 @@ static bool empty(const char *s) {
     return s == NULL || s[0] == '\0';
 }
 
+// --relay: used instead of net_relay_udp, and never written to the settings
+// (they are saved during the run too).
+static char relay_udp_override[256];
+
+void net_room_set_relay_override(const char *host_port) {
+    snprintf(relay_udp_override, sizeof(relay_udp_override), "%s", host_port ? host_port : "");
+}
+
+static const char *relay_udp(void) {
+    return relay_udp_override[0] ? relay_udp_override : settings_get()->net.net_relay_udp;
+}
+
 bool net_room_relay_configured(void) {
 #ifdef __EMSCRIPTEN__
     return !empty(settings_get()->net.net_relay) || !empty(settings_get()->net.net_relay_wt);
 #else
-    return !empty(settings_get()->net.net_relay_udp);
+    return !empty(relay_udp());
 #endif
 }
 
@@ -215,8 +227,6 @@ static void release_current(void) {
 bool net_room_open(const char *code) {
     vnet_config cfg;
     int err = VNET_OK;
-    const settings_network *net = &settings_get()->net;
-
     release_current();
     reset_status();
     status.hosting = (code == NULL);
@@ -239,6 +249,7 @@ bool net_room_open(const char *code) {
     cfg.log = vnet_log;
     cfg.max_sockets = 4;
 #ifdef __EMSCRIPTEN__
+    const settings_network *net = &settings_get()->net;
     cfg.backend = VNET_BACKEND_RELAY_AUTO;
     cfg.relay = empty(net->net_relay) ? NULL : net->net_relay;
     cfg.relay_wt = empty(net->net_relay_wt) ? NULL : net->net_relay_wt;
@@ -247,7 +258,7 @@ bool net_room_open(const char *code) {
     // A host name is looked up inside vnet_create (it blocks like the
     // game's other lookups, enet_address_set_host).
     cfg.backend = VNET_BACKEND_RELAY_UDP;
-    cfg.relay = net->net_relay_udp;
+    cfg.relay = relay_udp();
 #endif
     room = vnet_create(&cfg, &err);
     if(room == NULL) {

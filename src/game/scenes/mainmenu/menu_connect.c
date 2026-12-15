@@ -321,7 +321,9 @@ component *menu_connect_create(scene *s) {
 
 #ifdef __EMSCRIPTEN__
     // Rooms only: no port.
-    local->addr_input = textinput_create(40, "Enter the code of the room you wish to join.", "");
+    // --connect room:CODE (the page's args) arrives in net_connect_ip.
+    local->addr_input =
+        textinput_create(40, "Enter the code of the room you wish to join.", settings_get()->net.net_connect_ip);
     local->port_input = NULL;
 #else
     local->addr_input =

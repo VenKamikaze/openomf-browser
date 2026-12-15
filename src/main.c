@@ -54,7 +54,6 @@ static char *ip = NULL;
 static char *lobbyaddr = NULL;
 static char *oldlobbyaddr = NULL;
 static char *relayaddr = NULL;
-static char *oldrelayaddr = NULL;
 static char *trace_file = NULL;
 static engine_init_flags init_flags;
 #if defined(USE_ARGTABLE)
@@ -79,10 +78,6 @@ static void main_close(main_stage stage) {
         if(oldlobbyaddr) {
             // we probably don't want to save this override
             settings_get()->net.net_lobby_address = oldlobbyaddr;
-        }
-        if(relayaddr) {
-            // nor this one (--relay)
-            settings_get()->net.net_relay_udp = oldrelayaddr;
         }
         settings_save();
         settings_free();
@@ -363,9 +358,9 @@ int main(int argc, char *argv[]) {
         settings_get()->net.net_lobby_address = lobbyaddr;
     }
     if(relayaddr) {
+        // Not through the settings: they are saved during the run as well.
         log_debug("Relay overridden to %s", relayaddr);
-        oldrelayaddr = settings_get()->net.net_relay_udp;
-        settings_get()->net.net_relay_udp = relayaddr;
+        net_room_set_relay_override(relayaddr);
     }
 
     if(trace_file) {

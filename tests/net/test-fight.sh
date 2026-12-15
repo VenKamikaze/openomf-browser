@@ -74,7 +74,7 @@ join_x="$display_join"
 t_check "the host saw the joiner connect" t_wait_for "$t_tmp/host.log" "client connected" 30
 t_check "the joiner connected to the host" t_wait_for "$t_tmp/join.log" "connected to server" 30
 t_check "both sides are ready" t_wait_for "$t_tmp/host.log" "network peer is ready" 30
-t_wait_for "$t_tmp/join.log" "network peer is ready" 30
+t_check "the joiner is ready" t_wait_for "$t_tmp/join.log" "network peer is ready" 30
 
 # The keyboard goes to the window under the pointer (no window manager).
 DISPLAY="$host_x" xdotool mousemove 320 240
@@ -86,19 +86,24 @@ for i in 1 2; do
 	sleep 1.5
 done
 
-# The fight: the host walks for a second and punches twice, right, right,
-# left, and again, until the match is over. (Not Right held while punching:
-# that is a forward punch, which does not advance, so the host would stay
-# where its first hits pushed the joiner. Left now and then: the robots can
-# cross, and then the joiner is on the left; the right wall stops the host.)
+# The fight: the host walks for a second and punches twice, three times
+# over, until the match is over. (Not a direction held while punching: that
+# is a forward punch, which does not advance.) The robots always face each
+# other and can cross, so a fixed pattern can leave the host backing into a
+# wall, punching air. The pattern alternates instead: right, right, left,
+# then left, left, right. Whichever side the joiner is on, every second
+# round walks the host towards it for two seconds out of three.
 t_note "fighting (at most $fight_secs s)"
 end=$((SECONDS + fight_secs))
+rounds=0
 while [ $SECONDS -lt $end ]; do
 	over=0
 	for side in $outcome_sides; do grep -q "Match over" "$t_tmp/$side.log" && over=1; done
 	[ "$over" = 1 ] && break
 	kill -0 "$pid_host" 2>/dev/null && kill -0 "$pid_join" 2>/dev/null || break
-	for dir in Right Right Left; do
+	if [ $((rounds % 2)) = 0 ]; then dirs="Right Right Left"; else dirs="Left Left Right"; fi
+	rounds=$((rounds + 1))
+	for dir in $dirs; do
 		t_key "$host_x" "$dir" 1
 		t_key "$host_x" Return; sleep 0.3
 		t_key "$host_x" Return; sleep 0.3
@@ -113,7 +118,8 @@ for side in $outcome_sides; do
 	t_check "$side saw the match end ($o)" test -n "$o"
 	outcomes+=("$o")
 done
-[ "${#outcomes[@]}" = 2 ] && t_check "both saw the same winner and scores" test "${outcomes[0]}" = "${outcomes[1]}"
+[ "${#outcomes[@]}" = 2 ] && [ -n "${outcomes[0]}" ] &&
+	t_check "both saw the same winner and scores" test "${outcomes[0]}" = "${outcomes[1]}"
 
 # Leaving the arena writes the RECs (both go back to the pilot selection).
 # An older binary on one side records nothing (--rec was for local games).
@@ -148,5 +154,14 @@ done
 if [ -n "${T_IMPAIR:-}" ]; then
 	t_check "vnet took the impairment" t_wait_for "$t_tmp/host.log" "impairment from" 1
 fi
+
+# Quitting (SDL turns TERM into a quit) runs the whole shutdown: the network
+# controllers, the rooms, ENet and vnet. Both games must end cleanly.
+for side in host join; do
+	eval "pid=\$pid_$side"
+	kill -TERM "$pid" 2>/dev/null
+	t_wait_pid "$pid" 15
+	t_check "$side quit cleanly (exit status $t_status)" test "$t_status" -eq 0
+done
 
 t_result

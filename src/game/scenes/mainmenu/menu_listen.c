@@ -20,6 +20,7 @@ typedef struct {
     nat_ctx nat;
     scene *s;
     bool room;                // waiting in a room on the relay
+    bool host_failed;         // the room's ENet host could not be made
     net_room_state room_seen; // the room's state the label shows
 } listen_menu_data;
 
@@ -40,6 +41,13 @@ void menu_listen_free(component *c) {
 
 // The label of a room: its state, its code once it is ready.
 static void menu_listen_room_tick(listen_menu_data *local) {
+    if(local->host_failed) {
+        if(local->room_seen != NET_ROOM_FAILED) {
+            local->room_seen = NET_ROOM_FAILED;
+            label_set_text(local->waiting_label, "The game could not open its network port for the room.");
+        }
+        return;
+    }
     net_room_status st;
     net_room_get_status(&st);
     if(st.state == local->room_seen) {
@@ -171,7 +179,10 @@ static component *menu_listen_create_room(scene *s, listen_menu_data *local) {
         address.port = NET_ROOM_PORT;
         local->host = net_room_enet_host_create(&address, 1, 3);
         if(local->host == NULL) {
+            // No one could join, so the room is closed at once.
             log_warn("Failed to make the room's ENet host");
+            net_room_release();
+            local->host_failed = true;
         }
     }
 

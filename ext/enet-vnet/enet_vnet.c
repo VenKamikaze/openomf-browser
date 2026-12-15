@@ -112,9 +112,11 @@ void enet_vnet_set_log(enet_vnet_log_fn log) {
 }
 
 #if defined(__GNUC__) || defined(__clang__)
-__attribute__((format(printf, 1, 2)))
+#define EV_PRINTF(f, a) __attribute__((format(printf, f, a)))
+#else
+#define EV_PRINTF(f, a)
 #endif
-static void report(const char *fmt, ...);
+static void report(const char *fmt, ...) EV_PRINTF(1, 2);
 
 static void report(const char *fmt, ...) {
     char msg[256];
@@ -518,14 +520,15 @@ int enet_socket_wait(ENetSocket socket, enet_uint32 *condition, enet_uint32 time
         return 0;
     }
     r = vnet_wait(sl->ctx, (int)(timeout > 0x7fffffffu ? 0x7fffffffu : timeout));
-    if(r == 1 || r == VNET_ENOTSUP) {
-        /* Something may be waiting, or the backend can't wait (loopback,
-           the browser): ENet reads, finds nothing or something, and goes on. */
+    if(r >= 0 || r == VNET_ENOTSUP) {
+        /* Something may be waiting (1); or the wait ended at the timeout or
+           at a deadline of the context's own, such as a keepalive or a
+           delayed datagram (0); or the backend can't wait (loopback, the
+           browser). ENet reads, finds something or nothing, and goes round
+           its loop again until its own timeout, which it checks itself.
+           Without a real wait that loop spins, so callers in the browser use
+           a timeout of 0. */
         *condition = ENET_SOCKET_WAIT_RECEIVE;
-        return 0;
-    }
-    if(r == 0) {
-        *condition = ENET_SOCKET_WAIT_NONE;
         return 0;
     }
     return -1;

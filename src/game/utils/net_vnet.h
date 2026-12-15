@@ -51,6 +51,10 @@ bool net_room_supported(void);
 // Whether a relay is set (net_relay_udp natively, net_relay in the browser).
 bool net_room_relay_configured(void);
 
+// Uses host:port as the relay instead of net_relay_udp for this run, without
+// changing the settings (--relay). NULL or "" goes back to the setting.
+void net_room_set_relay_override(const char *host_port);
+
 // A room code: "K7M2QX" or "room:K7M2QX", any case. True and the code in out
 // (NET_ROOM_CODE_LEN + 1 bytes, upper case) if s is one.
 bool net_room_parse_code(const char *s, char *out);

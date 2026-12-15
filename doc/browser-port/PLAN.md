@@ -347,8 +347,7 @@ Status: **revision 2 (14 Dec 2026); C1, C2, C3 and C4 done (see their implementa
   - `src/game/utils/net_vnet.c` with the context lifecycle and status (state, room, error) for menus and the page.
   - MTU 1100 after every `enet_host_create` (`menu_listen.c:142`, `:163`; `menu_connect.c:76`; `lobby.c:952`, `:995`).
   - The relay settings (D9), the menu changes in `menu_listen.c`/`menu_connect.c`, and `--connect room:CODE` and `--relay`.
-  - The non-blocking disconnect (D3), done in C4.
-- From C4: `--rec` in network games (it was silently ignored), and the arena's "Match over" log line.
+  - The non-blocking disconnect (D3).
 - **Tests:**
   - `tests/net/` shell end-to-end, after `YQ:tests/net/lib.sh`: build vnet's relay (`ext/vnet/relay`, Go), start it on localhost, then two `openomf` processes under `xvfb-run` with `SDL_AUDIODRIVER=dummy`. One hosts with `--listen` and a relay and prints the room code from the log; the other joins with `--connect room:CODE`. Both play recorded inputs (`--rec` on each side) and the test checks that both REC files end with the same winner and score.
   - The same over direct IP with no relay.
@@ -369,7 +368,7 @@ Status: **revision 2 (14 Dec 2026); C1, C2, C3 and C4 done (see their implementa
     - `enet_vnet_forget(ctx)` detaches the sockets of a context about to be destroyed: they then drop what they send and receive nothing, so a late `enet_host_destroy` is safe.
     - **Send:** the buffers are gathered into one datagram. Anything over 1100 bytes is refused, logged ("refused a datagram of N bytes…"), and makes `enet_host_service` return an error. `VNET_EAGAIN`/`EIO`/`ENOTCONN` count as "try again".
     - **Receive:** one `vnet_poll` per drain, then `vnet_recvfrom` until `EAGAIN`. Truncated datagrams are skipped; non-IPv4 senders are ignored (ENet 1.3 addresses are IPv4).
-    - **Wait:** `vnet_wait` natively; where it is `ENOTSUP` (loopback, browser) it reports "readable" and the caller's service loop polls (D5).
+    - **Wait:** `vnet_wait` natively. It always reports "readable" (also when the wait ended early at a deadline of vnet's own, or the backend cannot wait: loopback, browser), and ENet's service loop reads and checks its own timeout. Without a real wait that loop spins, so browser code calls `enet_host_service` with a timeout of 0 (D5).
     - **Addresses:** `enet_address_set_host` takes dotted quads or a host name through `vnet_resolve_host`. Unlike D2's sketch, it does not take `room-host:PORT`: the game connects to the room's host as `10.0.0.1:2097` (`net_room_host_address`), so ENet never sees a relay name.
     - **Not done:** `listen`/`accept`/`connect` and `enet_socketset_select` return errors (ENet's UDP hosts never call them).
   - **`src/game/utils/net_vnet.c`:** the room's vnet context (`RELAY_UDP` natively, `RELAY_AUTO` in the browser, 4 sockets), its status for menus and the page (`net_room_get_status`: state, hosting, code, relay round trip, transport, error sentence), and release.
@@ -382,7 +381,7 @@ Status: **revision 2 (14 Dec 2026); C1, C2, C3 and C4 done (see their implementa
     - CONNECT shows a status line and, for a room, "The room's host did not answer." if the host does not reply within 5 s of entering the room.
   - **Settings (D9):** `net_relay_udp` (native), `net_relay`, `net_relay_wt`, `net_relay_certhash` (browser; the page fills them in C5). All are empty by default: the relay's address is not in the source.
   - **Command line:**
-    - `--relay host:port` overrides `net_relay_udp` for one run and is not saved; with `--listen` it hosts a room.
+    - `--relay host:port` is used instead of `net_relay_udp` for one run (`net_room_set_relay_override`), never through the settings, which the game also saves during a run. With `--listen` it hosts a room.
     - `--connect room:CODE` joins one.
     - `--rec` now works in network games too (it was ignored there). The arena always records; this only names the file. A candidate for section 7.
   - **MTU:** `host->mtu = 1100` after every `enet_host_create` on the IP and lobby paths (`net_set_mtu`), and inside `net_room_enet_host_create` for rooms.
@@ -398,9 +397,17 @@ Status: **revision 2 (14 Dec 2026); C1, C2, C3 and C4 done (see their implementa
     - **Still to do:** on a machine with normal UDP, run `openomf --lobby` once with a C4 build and confirm "Connection to server succeeded".
   - **Deviations from the plan:**
     - **The fight is played with live key presses, not REC playback.** Live input exercises the real input path of both games. `test-fight.sh` runs each game on its own Xvfb with no key repeat and presses keys with `xdotool`: walk, punch twice, turn round. Each side's `--rec` records the match.
-    - **What the test compares:** the outcome lines from the log; the REC headers (minus the controller lines); and the moves over the common length of the two RECs. The two sides leave the arena a few ticks apart, so the last moves may differ (at most 10 extra are allowed). It also checks that the games report "arena hashes agree" and no mismatch.
+    - **Input pattern:** the robots always face each other and can cross, so a fixed pattern could leave the host backing into a wall (one run timed out that way). The host alternates right-right-left with left-left-right, so every second round walks towards the joiner wherever it is.
+    - **What the test compares:** the outcome lines from the log; the REC headers (minus the controller lines); and the moves over the common length of the two RECs. The two sides leave the arena a few ticks apart, so the last moves may differ (at most 10 extra are allowed). It also checks that the games report "arena hashes agree" and no mismatch, and that both games exit with status 0 when told to quit (the whole shutdown: controllers, rooms, ENet, vnet).
     - **The loopback unit test drives ENet hosts, not `net_controller`.** `net_controller` needs a full game state (scenes, HARs, resources). The test sends 120 numbered reliable packets, one of 1000 bytes and one of 5000, and checks they arrive in order under 5% loss, 80 ms delay and jitter. The real `net_controller` over an impaired network is covered by `T_IMPAIR` in `test-fight.sh` instead.
   - **Tools:** `scripts/build-relay.sh` builds vnet's relay (Go) into `build/relay/vnet-relay`. `tests/net/lib.sh` (adapted from `YQ:tests/net/lib.sh`) starts it and the games. Each game has its own config and state folders and its own Xvfb. Each game takes about 1.5 cores on software GL.
+  - **Review (independent, after the first push), fixed:**
+    - `--relay` was put into the settings, and they are saved mid-run (leaving the main menu, the arena), so a crash could keep it in `openomf.conf`. Now an override inside `net_vnet.c`.
+    - Browser: CONNECT ignored `--connect room:CODE` from the page's `args` (empty field); now it starts from `net_connect_ip`. `--lobby` there pressed a button that does not exist (NULL); now checked.
+    - `enet_socket_wait` reported "nothing" when `vnet_wait` returned 0 at a deadline of vnet's own before the timeout, so `enet_host_service(h, &e, T)` could return early. Unused by the game (all timeouts are 0), fixed anyway.
+    - A room whose ENet host could not be made still showed its code; now it is closed with a message.
+    - `test-fight.sh`: the games' exit status is checked; the joiner's "ready" wait is a check; two empty outcomes no longer count as "the same".
+    - Not changed: `--lobby-addr` has the same save-during-the-run problem as `--relay` had (upstream code); a section 7 candidate.
   - **Left for C5:**
     - Browser rooms are compiled but untested: `RELAY_AUTO` needs the page's `config.js` relay (the settings above), and the wake (D5) is not wired.
     - `Module.omfNetRoom` and the page's room panel.
@@ -519,7 +526,7 @@ Each commit was verified with a native Debug build (GCC, `-Werror`) and `openomf
 **Candidates for later, for the user to decide on:**
 - `BuildLanguages.cmake` as C1 changed it: per-file rules that name the `languagetool` target (so cross builds run it through `CMAKE_CROSSCOMPILING_EMULATOR`), and the `"{LNG2}"` byproduct typo. It works for the browser build (C1).
 - The non-blocking disconnect (D3), done in C4.
-- From C4: `--rec` in network games (it was silently ignored), and the arena's "Match over" log line.
+- From C4: `--rec` in network games (it was silently ignored), the arena's "Match over" log line, and `--lobby-addr`, which is written into the settings and so saved to `openomf.conf` when the game saves them during the run (leaving the main menu); a crash then keeps the override.
 - `rgba.frag`'s rounding of the remap channel (C2): `int(texel.g * 255.0 + 0.5)` instead of a truncation that is off by one on drivers that convert unorm16 by a reciprocal multiply. `palette.frag`'s explicit clamp is only needed for float targets, so it is port-only unless upstream wants it.
 - `main()`'s cleanup as `main_close(stage)` and the `engine_frame` split (C2): only if upstream wants a browser build; on their own they change nothing natively.
 - The libm determinism issues in D12: report them as issues, not patches.
