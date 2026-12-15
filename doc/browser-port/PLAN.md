@@ -1,6 +1,6 @@
 # Browser port and vnet networking: work plan
 
-Status: **revision 2 (14 Dec 2026); C1, C2, C3 and C4 done (see their implementation notes; C4's lobby check still needs a machine with open UDP), C5-C7 not started.** Revision 2 records the user's answers to revision 1's open questions (section 0, items 4-7). This file is the hand-off for the chunks below. Each chunk is meant to be finished, reviewed and fixed in one session, the way the Yamagi Quake II and Doom Legacy browser ports were done.
+Status: **revision 2 (14 Dec 2026); C1 to C5 done (see their implementation notes; C4's lobby check still needs a machine with open UDP), C6 and C7 not started.** Revision 2 records the user's answers to revision 1's open questions (section 0, items 4-7). This file is the hand-off for the chunks below. Each chunk is meant to be finished, reviewed and fixed in one session, the way the Yamagi Quake II and Doom Legacy browser ports were done.
 
 **Repos and pins**
 
@@ -379,7 +379,7 @@ Status: **revision 2 (14 Dec 2026); C1, C2, C3 and C4 done (see their implementa
     - Native: NETWORK PLAY gains HOST A ROOM when the build has rooms and `net_relay_udp` is set. START SERVER shows "Connecting to the relay…", then "Room code XXXXXX…", or the relay's error.
     - Browser: the lobby is hidden, START SERVER is a room, CONNECT has no port field.
     - CONNECT shows a status line and, for a room, "The room's host did not answer." if the host does not reply within 5 s of entering the room.
-  - **Settings (D9):** `net_relay_udp` (native), `net_relay`, `net_relay_wt`, `net_relay_certhash` (browser; the page fills them in C5). All are empty by default: the relay's address is not in the source.
+  - **Settings (D9):** `net_relay_udp` (native), `net_relay`, `net_relay_wt`, `net_relay_certhash` (browser; C5 replaced the browser three with the page's environment, see C5's notes). All are empty by default: the relay's address is not in the source.
   - **Command line:**
     - `--relay host:port` is used instead of `net_relay_udp` for one run (`net_room_set_relay_override`), never through the settings, which the game also saves during a run. With `--listen` it hosts a room.
     - `--connect room:CODE` joins one.
@@ -427,10 +427,31 @@ Status: **revision 2 (14 Dec 2026); C1, C2, C3 and C4 done (see their implementa
   - Hide the host tab for 5 s mid-fight (reuse whatever `YQ:tests/web` does to make a tab hidden and throttled; CDP `Page.setWebLifecycleState` is one option); the match continues and ends normally.
   - A native build joins a browser host.
 - **Acceptance:** the above, plus the determinism script reports 70 of 70 equal. If D12's libm cases make a REC differ, the chunk stops and reports with the evidence.
+- **Implementation notes (done 15 Dec 2026):**
+  - **Determinism (`tests/determinism/run.sh`): 70 of 70 RECs equal** between a native Debug build and the headless wasm under node (about 20 s).
+    - The headless build is `-DOMF_WASM_HEADLESS=ON` with the null renderer and audio: `-sENVIRONMENT=node -sNODERAWFS`, no preloaded data, and `tests/determinism/node-env.js` copies `process.env` into the game's environment. Under it, a failed joystick init ("Gamepads not supported" under node) is not fatal.
+    - Each REC is played on its own (`--seed 1 --warp --play`, null renderer and audio, `--log-trace rec`). The script compares the `[rec]`/RECTEST trace up to the first "closing controller" (after that the trace depends on wall-clock time), plus the exit status. SHOULDFAIL.REC must fail and the others must pass natively.
+    - The trace now carries `arena_state_hash` every 10 ticks (`rec_controller.c`), so a difference shows the tick where the two diverged, not only the result.
+    - `--seed <n>`: the game seeded both RNGs from `time()`, so two native runs of one REC could already differ. A candidate for section 7.
+    - **A real bug, found by this check:** `player.c` (the `UA` tag, Shadow's grab) read a projectile's userdata as a `har` to get its AF data. The field is at the same offset in both structs on 64-bit by luck, but not on wasm32, where the move was NULL and an assert fired. It now asks `projectile_get_af_data` for projectiles. The native trace is identical before and after. **A section 7 candidate** (it would also hit any 32-bit native build).
+    - D12's libm cases made no REC differ (none of the 70 reaches them, or musl and glibc agree there).
+  - **The relay comes from the page, not the settings (a change to D9):** `net_relay`, `net_relay_wt` and `net_relay_certhash` are gone from the settings. The page (`config.js`, or the loopback-only test knobs `relay=`, `relay_wt=`, `relay_cert=`) sets `OMF_NET_RELAY`, `OMF_NET_RELAY_WT` and `OMF_NET_RELAY_CERTHASH` in the game's environment. So the address is never saved in `/persist`, and a site changes relays by editing `config.js` alone. Old config files with those keys still load (unknown keys are ignored). Native keeps `net_relay_udp` and `--relay`.
+  - **Room status:** `net_vnet.c` publishes `{state, hosting, code, transport, rttMs, maxMembers, error, errorText}` to `Module.omfNetStatus` whenever it changes, and the code to `Module.omfNetRoom` once a hosted room is ready. The page shows it in `#net`: connecting, the room code with an invite link (`index.html?room=CODE`) and a copy button, joined, or the error. `?room=CODE` (validated against the code alphabet) turns the start button into "Click to join room CODE" and adds `--connect room:CODE`. The panel is functional only: C6 designs it.
+  - **Hidden tabs (D5), `src/platform/web.c`, adapted from `YQ:`:** while the tab is hidden and a network game is on (a room, or a released room still carrying a match), a pass runs `engine_browser_frame` without drawing. Passes come from vnet's wake (a `MessageChannel` message, so it is never run inside vnet's own callback), a ticker worker (`web/ticker.js`, 20 ms) and a 250 ms timer. The page suspends audio while hidden. `Module.omfHidden` counts passes by source.
+  - **Tests (`tests/web/netplay.js`), all passing:**
+    - `ws` and `wt`: two pages, a local relay (`-dev-cert` for WebTransport), the host gets a room with `--listen`, the joiner opens the invite link; pilot and robot picked with key presses on both pages; the host's player fights (the C4 pattern). Both pages log the same "Match over" line and "arena hashes agree", no mismatch, no page error; the transport is checked (`relay-ws`/`relay-wt`). Matches took 124-147 s.
+    - `hidden-host`: the host's tab is hidden for 5 s in the middle of the fight (imitated as in `YQ:`: `document.hidden`, a visibilitychange event, animation frames held, timers floored to 1 s). The match goes on and ends normally. Measured: 144 passes a second while hidden (464 by a wake, 249 by the ticker, 6 by the timer in 5 s).
+    - **Failure proof:** `NETPLAY_SABOTAGE=nowake` (no wake, no ticker) leaves the timer only: 1 pass a second, and the check fails as it should.
+    - `native-joins`: a native build (USE_VNET, on Xvfb, keys by xdotool) joins a page's room on the relay's UDP port and the fight ends the same on both.
+  - **WebSocket against WebTransport under impairment:** `NETPLAY_IMPAIR=lat=40,jit=10,loss=3` (vnet's own impairment, a seed per player) on both pages: both transports finish the match with agreeing hashes. RESULTS_IMPAIR
+    - **Not measured here:** TCP's head-of-line blocking. vnet's impairment drops whole datagrams above the transport, so over WebSocket it behaves like loss on WebTransport. Real packet loss under the WebSocket's TCP needs `tc netem`, which this container lacks (no `tc`, no NET_ADMIN). Measure it on a real network before deciding anything from it; `RELAY_AUTO`'s order (WebTransport first) stays.
+  - **Screenshots during hidden passes:** a pass skips rendering, so an F1 screenshot asked for in a hidden tab is taken on the next visible frame.
+  - **Found on the way, not fixed:** `log.c`'s `drop_log` ignores each target's own level and uses only the global one, so `log_add_stderr(LOG_INFO)` prints DEBUG lines when `--log-level DEBUG` is given (the tests rely on the global level). A section 7 candidate.
 
 ### C6. Page polish, design, UX (standard, with a design pass)
 
 - **Goal:** the page is pleasant and clear.
+- **The user's requirement (15 Dec 2026):** the page must be **flashy, well designed and tailored to the game's style**: One Must Fall's robots-and-arena look (D13), not a plain tool page. Start the chunk with a design pass (the `frontend-design` skill): a chosen palette, type, motion and texture that read as OMF; the room panel, invite link and errors styled to match. C5's page (`#net` panel, status lines) is functional only and is restyled here.
 - **Work:**
   - The landing page with the OMF look (D13); data download progress.
   - Host and join panels; the invite link and copy button; join-from-link (`?room=`).

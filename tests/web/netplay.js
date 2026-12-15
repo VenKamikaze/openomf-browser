@@ -33,7 +33,8 @@
 // throttled timer): hidden-host's "the hidden host kept up" check must FAIL.
 //
 // Environment: WASM_DIR (another build), NATIVE_BUILD, ASSETS_ZIP (default build-web/site/openomf-assets.zip),
-// NETPLAY_FIGHT_SECS (at most this long a fight, default 300).
+// NETPLAY_FIGHT_SECS (at most this long a fight, default 300), NETPLAY_IMPAIR (vnet impairment on every player,
+// for example lat=40,jit=10,loss=3; each player gets its own seed: the host 1, the joiner 2).
 'use strict';
 const { chromium } = require('playwright');
 const { spawn, execFileSync } = require('child_process');
@@ -51,6 +52,8 @@ const FIGHT_SECS = +(process.env.NETPLAY_FIGHT_SECS || 300);
 const HIDE_MS = +(process.env.NETPLAY_HIDE_MS || 1000);
 const HIDE_SECS = +(process.env.NETPLAY_HIDE_SECS || 5);
 const SABOTAGE = process.env.NETPLAY_SABOTAGE || '';
+const IMPAIR = process.env.NETPLAY_IMPAIR || '';
+const impairFor = (seed) => (IMPAIR ? IMPAIR + ',seed=' + seed : '');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const now = () => Date.now();
 
@@ -153,6 +156,7 @@ function pageQuery(o) {
   q.set('relay', o.relay.ws);
   if (o.transport === 'wt') { q.set('relay_wt', o.relay.wt); q.set('relay_cert', o.relay.cert); }
   if (o.room) { q.set('room', o.room); }
+  if (IMPAIR) { q.set('impair', impairFor(o.room ? 2 : 1)); }
   for (const k of Object.keys(o.query || {})) { q.set(k, o.query[k]); }
   q.set('args', JSON.stringify(['--log-level', 'DEBUG'].concat(o.args || [])));
   return q.toString();
@@ -229,7 +233,7 @@ async function startNative(name, relay, code) {
   m.child = track(spawn(path.join(NATIVE_BUILD, 'openomf'), ['--log-level', 'DEBUG', '--relay', relay.udp, '--connect', 'room:' + code], {
     cwd: dir, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
     env: Object.assign({}, process.env, { DISPLAY: display, OPENOMF_RESOURCE_PATH: path.join(dir, 'res'), OPENOMF_CONFIG_PATH: path.join(dir, 'config') + '/',
-      OPENOMF_STATE_PATH: path.join(dir, 'state') + '/', SDL_AUDIODRIVER: 'dummy', LIBGL_ALWAYS_SOFTWARE: '1' }),
+      OPENOMF_STATE_PATH: path.join(dir, 'state') + '/', SDL_AUDIODRIVER: 'dummy', LIBGL_ALWAYS_SOFTWARE: '1' }, IMPAIR ? { VNET_IMPAIR: impairFor(2) } : {}),
   }));
   m.child.stdout.on('data', (d) => { m.text += d; });
   m.child.stderr.on('data', (d) => { m.text += d; });
@@ -268,6 +272,10 @@ async function fight(host, join, o) {
   const over = async () => /Match over/.test(await host.out()) || /Match over/.test(await join.out());
   while (now() - t0 < FIGHT_SECS * 1000 && !await over()) {
     if (o.during) { await o.during((now() - t0) / 1000); }
+    for (const m of [host, join]) {
+      const st = m.room ? await m.room() : null;
+      if (st && st.rttMs >= 0) { (m.rtts = m.rtts || []).push(st.rttMs); }
+    }
     const dirs = rounds % 2 === 0 ? ['ArrowRight', 'ArrowRight', 'ArrowLeft'] : ['ArrowLeft', 'ArrowLeft', 'ArrowRight'];
     rounds++;
     for (const d of dirs) {
@@ -277,6 +285,9 @@ async function fight(host, join, o) {
     }
   }
   if (o.after) { await o.after(); }
+  const median = (a) => { const b = a.slice().sort((x, y) => x - y); return b[b.length >> 1]; };
+  const rtts = [host, join].filter((m) => m.rtts && m.rtts.length).map((m) => `${m.name} ${median(m.rtts)} ms (${Math.min(...m.rtts)}-${Math.max(...m.rtts)})`);
+  if (rtts.length) { console.log('  round trip to the relay during the fight, median (range): ' + rtts.join(', ')); }
   // The other side's verdict comes a moment later.
   const outcome = async (m) => {
     const r = await m.waitOut(/Match over: [^\n]*/, 20000);
@@ -388,7 +399,7 @@ async function main() {
   }
   try {
     for (const name of chosen) {
-      console.log(name + (SABOTAGE ? ` (sabotage: ${SABOTAGE})` : ''));
+      console.log(name + (SABOTAGE ? ` (sabotage: ${SABOTAGE})` : '') + (IMPAIR ? ` (impaired: ${IMPAIR})` : ''));
       try { await SCENARIOS[name](); } catch (e) { check(false, name + ' ran to the end', e.stack || e); }
     }
   } finally {
