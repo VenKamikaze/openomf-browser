@@ -170,7 +170,13 @@ EM_JS(void, web_install, (int tick_ms), {
                 if (e && e.name === "ExitStatus") {
                     return; // the game ended: Module.onExit says the rest
                 }
-                throw e; // the page's error handler shows it
+                // A crash inside a pass: the page's crash path says so (its error handler only
+                // reports failures while loading).
+                if (typeof Module.onAbort === "function") {
+                    Module.onAbort(e);
+                    return;
+                }
+                throw e;
             }
         }
         if (r) {

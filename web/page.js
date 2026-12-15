@@ -192,6 +192,7 @@
     // exit(): the player quit (status 0, src/main.c), or the game could not start (main() returned 1)
     onExit: function (code) {
       window.omfExit = { code: code };
+      if (Module.omfHidden) { Module.omfHidden.stop(); }
       var msg = code === 0 ? 'The game has ended.' :
         gameMessage ? 'The game stopped: ' + gameMessage :
         'The game stopped with an error (exit status ' + code + '). The browser console has its log.';
@@ -203,6 +204,7 @@
     onAbort: function (what) {
       // still loading: openomf.js could not fetch or compile openomf.wasm
       if (window.omfState === 'loading') { loadFailed(what); return; }
+      if (Module.omfHidden) { Module.omfHidden.stop(); }
       var msg = 'The game crashed: ' + describe(what) + '\nReload the page to try again.';
       stopSyncing();
       syncNow().then(function () { finish(msg, true); }, function () { finish(msg, true); });
@@ -388,7 +390,11 @@
     u.searchParams.set('room', code);
     return u.toString();
   }
+  var shownRoom = '';
   function showRoom(st) {
+    var key = [st.state, st.hosting, st.code, st.transport, st.errorText].join('|');
+    if (key === shownRoom) { return; }
+    shownRoom = key;
     var text = '', link = '';
     netStatusEl.className = '';
     netStatusEl.textContent = '';

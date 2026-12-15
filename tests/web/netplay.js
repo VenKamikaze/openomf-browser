@@ -22,6 +22,8 @@
 //   hidden-host  over the WebSocket; the host's tab is hidden for NETPLAY_HIDE_SECS (default 5) in the middle of the
 //                fight: the match goes on (hidden passes by vnet's wake and the ticker, src/platform/web.c) and ends
 //                normally
+//   hidden-start the host's tab is hidden right after its click: the game still starts, opens the room and lets
+//                the joiner in while hidden (hidden passes before the game's start-up is done)
 //   native-joins a native build (NATIVE_BUILD, default build/) joins a page's room over the relay's UDP port
 //
 // A hidden tab is imitated, as the reference ports do, because headless Chromium never hides a page: document.hidden
@@ -165,14 +167,17 @@ function pageQuery(o) {
 // A page: m.out() (the game's log so far), m.key(name, ms), m.hidden(), m.room().
 async function startPage(name, o) {
   const e = await env();
-  const m = { name, kind: 'page', errors: [] };
+  const m = { name, kind: 'page', errors: [], lines: [] };
   m.context = await e.browser.newContext({ viewport: { width: 800, height: 700 }, deviceScaleFactor: 1 });
   m.page = await m.context.newPage();
   m.page.on('pageerror', (err) => m.errors.push('pageerror: ' + err.message));
   m.page.on('crash', () => m.errors.push('the page crashed'));
+  // The game's whole log, in order: the page keeps only the last 20000 lines of each stream (omfOut, omfErr), which
+  // a long fight at the DEBUG level can pass.
+  m.page.on('console', (msg) => m.lines.push(msg.text()));
   m.page.on('dialog', (d) => { m.errors.push('dialog: ' + d.message()); d.dismiss().catch(() => {}); });
   const ev = (f, a) => m.page.evaluate(f, a).catch(() => null);
-  m.out = async () => (await ev(() => window.omfErr.concat(window.omfOut).join('\n'))) || '';
+  m.out = async () => m.lines.join('\n');
   m.hidden = () => ev(() => window.omfTest.hidden);
   m.room = () => ev(() => window.omfTest.room);
   m.state = () => ev(() => window.omfState);
@@ -187,6 +192,8 @@ async function startPage(name, o) {
   await m.page.goto(e.base + '?' + pageQuery(o));
   await m.page.waitForFunction(() => ['ready', 'error', 'ended'].indexOf(window.omfState) >= 0, null, { timeout: 120000 });
   await m.page.click('#start');
+  // o.hideAtStart: hidden at once, as when the player clicks and switches to another tab.
+  if (o.hideAtStart) { await m.page.evaluate(HIDE_SRC(HIDE_MS)); }
   await m.page.waitForFunction(() => window.omfState !== 'ready', null, { timeout: 30000 });
   return m;
 }
@@ -366,6 +373,33 @@ async function hiddenHost() {
   }
 }
 
+async function hiddenStart() {
+  const e = await env();
+  const relay = await startRelay(e.origin);
+  const { host, code } = await hostRoom(relay, { hideAtStart: true });
+  let join = null;
+  try {
+    if (code) {
+      join = await startPage('join', { relay, room: code });
+      check(!!await host.waitOut(/client connected/, 60000), 'host (hidden): the joiner connected', (await host.out()).slice(-1500));
+      check(!!await join.waitOut(/network peer is ready/, 30000), 'join: the peer is ready');
+      check(!!await host.waitOut(/network peer is ready/, 30000), 'host (hidden): the peer is ready');
+    }
+    const st = await host.hidden() || {};
+    check(st.passes > 0 && await host.page.evaluate(() => document.hidden), `host: hidden the whole time, ${st.passes} passes`, JSON.stringify(st));
+    await host.page.evaluate(UNHIDE_SRC);
+    for (const m of [host, join].filter(Boolean)) {
+      const text = await m.out();
+      const fault = FAULTS.exec(text);
+      check(!fault, `${m.name}: no fault in the log`, fault && text.slice(Math.max(0, fault.index - 400), fault.index + 400));
+      check(m.errors.length === 0, `${m.name}: no page errors`, m.errors.join('\n'));
+    }
+  } finally {
+    if (join) { await join.close(); }
+    await host.close(); await relay.stop();
+  }
+}
+
 async function nativeJoins() {
   if (!fs.existsSync(path.join(NATIVE_BUILD, 'openomf'))) { throw new Error(NATIVE_BUILD + '/openomf not found (NATIVE_BUILD: a native build with USE_VNET)'); }
   if (!fs.existsSync(ASSETS_ZIP)) { throw new Error(ASSETS_ZIP + ' not found (scripts/fetch-assets.sh)'); }
@@ -381,7 +415,7 @@ async function nativeJoins() {
   }
 }
 
-const SCENARIOS = { ws: () => pagesPair('ws'), wt: () => pagesPair('wt'), 'hidden-host': hiddenHost, 'native-joins': nativeJoins };
+const SCENARIOS = { ws: () => pagesPair('ws'), wt: () => pagesPair('wt'), 'hidden-host': hiddenHost, 'hidden-start': hiddenStart, 'native-joins': nativeJoins };
 
 async function main() {
   const args = process.argv.slice(2);

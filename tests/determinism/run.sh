@@ -20,8 +20,8 @@
 # Environment:
 #   NATIVE_BUILD    a native Debug build directory (openomf, resources/;
 #                   default build/). Debug: the null renderer is Debug only.
-#   HEADLESS_BUILD  the headless wasm build (default build-headless/; built
-#                   with scripts/build-wasm.sh when missing)
+#   HEADLESS_BUILD  the headless wasm build (default build-headless/; brought
+#                   up to date with scripts/build-wasm.sh at every run)
 #   ASSETS_ZIP      the game data (default build-web/site/openomf-assets.zip,
 #                   scripts/fetch-assets.sh)
 #   JOBS            runs at once (default: the number of CPUs)
@@ -44,11 +44,15 @@ grep -q '^CMAKE_BUILD_TYPE:STRING=Debug' "$NATIVE_BUILD/CMakeCache.txt" 2>/dev/n
 	die "$NATIVE_BUILD is not a Debug build (the null renderer and audio are Debug only)"
 [ -f "$ASSETS_ZIP" ] || die "no $ASSETS_ZIP (scripts/fetch-assets.sh)"
 command -v node > /dev/null || die "node is needed"
-if [ ! -f "$HEADLESS_BUILD/openomf.js" ]; then
-	echo "determinism: building the headless wasm in $HEADLESS_BUILD"
-	BUILD_DIR="$HEADLESS_BUILD" BUILD_TYPE=Debug "$root/scripts/build-wasm.sh" \
-		-DOMF_WASM_HEADLESS=ON -DOMF_VIDEO_RENDERERS=null -DOMF_AUDIO_BACKENDS=null > /dev/null
+# Always brought up to date (incremental), so a stale wasm is never compared.
+echo "determinism: building the headless wasm in $HEADLESS_BUILD"
+buildlog="$(mktemp "${TMPDIR:-/tmp}/omf-determinism-build.XXXXXX")"
+if ! BUILD_DIR="$HEADLESS_BUILD" BUILD_TYPE=Debug "$root/scripts/build-wasm.sh" \
+	-DOMF_WASM_HEADLESS=ON -DOMF_VIDEO_RENDERERS=null -DOMF_AUDIO_BACKENDS=null > "$buildlog" 2>&1; then
+	tail -n 30 "$buildlog" >&2
+	die "the headless build failed (log: $buildlog)"
 fi
+rm -f "$buildlog"
 HEADLESS_BUILD="$(cd "$HEADLESS_BUILD" && pwd)"
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/omf-determinism.XXXXXX")"

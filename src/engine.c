@@ -568,9 +568,11 @@ static void engine_browser_frame(void *arg) {
 
 #ifndef OMF_WASM_HEADLESS
 // A pass of a hidden tab (platform/web.c): one frame that draws nothing, if a
-// network game is under way. 1 if it ran.
+// network game is under way or being started (the start-up countdown and the
+// game's start included: a tab hidden right after the click still gets there).
+// 1 if it ran.
 EMSCRIPTEN_KEEPALIVE int engine_web_hidden_pass(void) {
-    if(browser_loop_ended || !browser_loop.game_started || !web_net_game(net_room_active())) {
+    if(browser_loop_ended || !web_net_game(net_room_active())) {
         return 0;
     }
     web_set_hidden_pass(true);
