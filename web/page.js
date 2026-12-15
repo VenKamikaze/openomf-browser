@@ -17,6 +17,7 @@
 //   idb=off          the data cache fails as a browser without IndexedDB does
 //   window.omfState  loading, ready, running, ended, error
 //   window.omfOut, omfErr   the game's output lines; window.omfExit {code}; window.omfSyncs (IndexedDB writes done)
+//   window.omfMessages  the game's error message boxes (err_msgbox)
 //   window.omfData   { fromCache, kept, files } of the game data as it was loaded
 //   window.omfTest   FS, audioState, start(), readFile, writeFile, listFiles, syncNow
 (function () {
@@ -55,6 +56,7 @@
   var running = false;
   var ended = false;
   var notes = [];
+  var gameMessage = '';                            // the game's error message box text (err_msgbox, src/utils/msgbox.c)
 
   window.omfOut = [];
   window.omfErr = [];
@@ -108,10 +110,17 @@
       // SDL takes keys only while the picture has the focus: the page's own buttons and the browser keep theirs
       m.ENV.SDL_EMSCRIPTEN_KEYBOARD_ELEMENT = '#canvas';
     }],
+    // the game's error message box (it would be an alert()): shown when the game stops
+    omfMessage: function (text) {
+      gameMessage = text;
+      window.omfMessages = (window.omfMessages || []).concat([text]);
+    },
     // exit(): the player quit (status 0, src/main.c), or the game could not start (main() returned 1)
     onExit: function (code) {
       window.omfExit = { code: code };
-      var msg = code === 0 ? 'The game has ended.' : 'The game stopped with an error (exit status ' + code + '). The browser console has its log.';
+      var msg = code === 0 ? 'The game has ended.' :
+        gameMessage ? 'The game stopped: ' + gameMessage :
+        'The game stopped with an error (exit status ' + code + '). The browser console has its log.';
       msg += '\nReload the page to play again.';
       stopSyncing();
       syncNow().then(function () { finish(msg, code !== 0); },

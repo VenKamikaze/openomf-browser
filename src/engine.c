@@ -12,6 +12,7 @@
 #include "resources/languages.h"
 #include "resources/modmanager.h"
 #include "resources/resource_files.h"
+#include "resources/resource_paths.h"
 #include "resources/sounds_loader.h"
 #include "utils/allocator.h"
 #include "utils/log.h"
@@ -26,6 +27,7 @@
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+#include <emscripten/eventloop.h>
 #endif
 
 #define MAX_TICKS_PER_FRAME 10
@@ -159,6 +161,19 @@ void save_screenshot(const irect *r, unsigned char *data, bool flip) {
     omf_free(time);
 }
 
+// The name of the next --snapshot picture (set when one is scheduled).
+static char snapshot_name[32];
+
+static void save_snapshot(const irect *r, unsigned char *data, bool flip) {
+    path filename = get_state_dir();
+    path_append(&filename, snapshot_name);
+    if(write_rgb_png(&filename, r->w, r->h, data, false, flip)) {
+        log_info("Got a snapshot: %s", path_c(&filename));
+    } else {
+        log_error("Snapshot write operation failed (%s)", path_c(&filename));
+    }
+}
+
 void save_palette_shot(void) {
     char *time = format_time();
     char *filename = omf_malloc(256);
@@ -192,12 +207,15 @@ typedef struct engine_loop {
     uint64_t frame_start;
     int dynamic_wait;
     int static_wait;
+    int frame;          // frames run so far, the countdown's included (for --snapshot)
+    int snapshots_left; // --snapshot frames not reached yet
 } engine_loop;
 
 static void engine_loop_begin(engine_loop *l, const engine_init_flags *init_flags) {
     memset(l, 0, sizeof(*l));
     l->init_flags = init_flags;
     l->mouse_visible_ticks = 1000;
+    l->snapshots_left = init_flags->snapshot_count;
 
     log_info(" --- BEGIN GAME LOG ---");
 
@@ -245,10 +263,50 @@ static bool engine_start_game(engine_loop *l) {
     return true;
 }
 
+// Schedules the --snapshot picture of this frame, if one is asked for.
+// Returns false once the last one has been taken (the game then ends).
+static bool engine_snapshot_frame(engine_loop *l) {
+    if(l->init_flags->snapshot_count == 0) {
+        return true;
+    }
+    if(l->snapshots_left == 0) {
+        return false;
+    }
+    l->frame++;
+    bool wanted = false;
+    for(int i = 0; i < l->init_flags->snapshot_count; i++) {
+        if(l->init_flags->snapshot_frames[i] == l->frame) {
+            wanted = true;
+            l->snapshots_left--; // every time it is given, so that a frame given twice still ends the run
+        }
+    }
+    if(wanted) {
+        snprintf(snapshot_name, sizeof(snapshot_name), "snapshot_%d.png", l->frame);
+        video_schedule_screenshot(save_snapshot);
+    }
+    return true;
+}
+
+// The time the frame advances the game by: the clock's, or one static tick
+// with --snapshot.
+static uint64_t engine_frame_dt(engine_loop *l) {
+    if(l->init_flags->snapshot_count > 0) {
+        return STATIC_TICKS;
+    }
+    uint64_t now = time_ms();
+    uint64_t frame_dt = now - l->frame_start;
+    l->frame_start = now;
+    return frame_dt;
+}
+
 // Runs one frame: events, the ticks that are due, rendering. Returns false
 // when the game has ended (quit, or the game state stopped running).
 static bool engine_frame(engine_loop *l) {
     SDL_Event e;
+
+    if(!engine_snapshot_frame(l)) {
+        return false;
+    }
 
     if(start_timeout > 0) {
         return engine_countdown_frame();
@@ -384,8 +442,7 @@ static bool engine_frame(engine_loop *l) {
     }
 
     // Render scene
-    uint64_t frame_dt = time_ms() - l->frame_start;
-    l->frame_start = time_ms();
+    uint64_t frame_dt = engine_frame_dt(l);
     if(l->gs->visual_debugger) {
         l->dynamic_wait = 0;
         l->static_wait = 0;
@@ -505,7 +562,13 @@ void engine_run_browser(const engine_init_flags *init_flags, void (*done)(void))
     browser_loop_done = done;
     engine_loop_begin(&browser_loop, init_flags);
     // One frame per animation frame. This does not return: main() ends here
-    // and the frames run from the browser's event loop.
+    // and the frames run from the browser's event loop. --snapshot frames do
+    // not depend on the clock: run them as fast as they go.
+    if(init_flags->snapshot_count > 0) {
+        emscripten_set_main_loop_arg(engine_browser_frame, &browser_loop, 0, false);
+        emscripten_set_main_loop_timing(EM_TIMING_SETIMMEDIATE, 0);
+        emscripten_unwind_to_js_event_loop();
+    }
     emscripten_set_main_loop_arg(engine_browser_frame, &browser_loop, 0, true);
 }
 #endif

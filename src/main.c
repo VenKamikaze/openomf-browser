@@ -55,7 +55,7 @@ static char *oldlobbyaddr = NULL;
 static char *trace_file = NULL;
 static engine_init_flags init_flags;
 #if defined(USE_ARGTABLE)
-static void *argtable[18];
+static void *argtable[19];
 #endif
 
 static void main_close(main_stage stage) {
@@ -140,10 +140,13 @@ int main(int argc, char *argv[]) {
     struct arg_str *trace_channels = arg_str0(NULL, "log-trace", "<channels>",
                                               "Comma-separated log channels to enable "
                                               "(ai,rec)");
+    struct arg_int *snapshot = arg_intn(NULL, "snapshot", "<frame>", 0, MAX_SNAPSHOTS,
+                                        "Save a screenshot of frame <frame> (fixed time steps; quits after the last)");
     struct arg_end *end = arg_end(30);
     void *const args[] = {
         help, vers, listen,           lobby, lobbyarg, connect, force_audio_backend, force_renderer, trace,
-        port, play, play_description, rec,   warp,     speed,   log_level,           trace_channels, end};
+        port, play, play_description, rec,   warp,     speed,   log_level,           trace_channels, snapshot,
+        end};
     static_assert(sizeof(args) == sizeof(argtable), "argtable has room for every argument");
     memcpy(argtable, args, sizeof(argtable));
     const char *progname = "openomf";
@@ -230,6 +233,15 @@ int main(int argc, char *argv[]) {
         init_flags.speed = speed->ival[0];
     }
 
+    for(int i = 0; i < snapshot->count; i++) {
+        if(snapshot->ival[i] < 1) {
+            fprintf(stderr, "Invalid --snapshot frame %d\n", snapshot->ival[i]);
+            goto close;
+        }
+        init_flags.snapshot_frames[i] = snapshot->ival[i];
+    }
+    init_flags.snapshot_count = snapshot->count;
+
     if(force_renderer->count > 0) {
         strncpy_or_truncate(init_flags.force_renderer, force_renderer->sval[0], sizeof(init_flags.force_renderer));
         init_flags.exit_rec_on_assert_fail = strcmp(init_flags.force_renderer, "NULL") == 0;
@@ -298,8 +310,8 @@ int main(int argc, char *argv[]) {
         log_info("Git SHA1 hash: %s", git_sha1_hash);
     }
 
-    // Random seed
-    rand_seed(time(NULL));
+    // Random seed. Snapshots are compared between builds: give them the same one.
+    rand_seed(init_flags.snapshot_count > 0 ? 0 : time(NULL));
 
     // Init config
     const path settings_filename = get_config_filename();

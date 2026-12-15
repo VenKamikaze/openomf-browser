@@ -8,7 +8,13 @@
 bool create_gl_context(SDL_GLContext **context, SDL_Window *window) {
     SDL_GLContext *ctx = SDL_GL_CreateContext(window);
     if(ctx == NULL) {
+#ifdef __EMSCRIPTEN__
+        log_error("This browser cannot give the game WebGL 2 (%s). Try an up-to-date browser, or turn on hardware "
+                  "acceleration.",
+                  SDL_GetError());
+#else
         log_error("Could not acquire OpenGL context: %s", SDL_GetError());
+#endif
         return false;
     }
     log_info("OpenGL context acquired!");

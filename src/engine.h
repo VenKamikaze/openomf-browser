@@ -7,6 +7,8 @@
 // static tick duration, in ms
 #define STATIC_TICKS 10
 
+#define MAX_SNAPSHOTS 16
+
 typedef struct engine_init_flags {
     unsigned int net_mode;
     unsigned int record;
@@ -18,6 +20,12 @@ typedef struct engine_init_flags {
     int warpspeed;
     int speed;
     bool exit_rec_on_assert_fail;
+    // --snapshot: frames to save a screenshot of (snapshot_<frame>.png in the
+    // state directory). With any, every frame advances the game by one static
+    // tick, so the pictures do not depend on the frame rate, and the game quits
+    // after the last one.
+    int snapshot_frames[MAX_SNAPSHOTS];
+    int snapshot_count;
 } engine_init_flags;
 
 int engine_init(const engine_init_flags *init_flags); // Init window, audiodevice, etc.

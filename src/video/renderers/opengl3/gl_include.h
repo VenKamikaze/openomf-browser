@@ -8,10 +8,6 @@
 
 #include <GLES3/gl3.h>
 
-// Not in OpenGL ES 3.0; Emscripten maps it to WEBGL_multi_draw. Only call it
-// where that extension is enabled (see object_array.c).
-void glMultiDrawArrays(GLenum mode, const GLint *first, const GLsizei *count, GLsizei drawcount);
-
 #else
 
 #include <epoxy/gl.h>

@@ -15,6 +15,10 @@
 #include "video/renderers/renderer.h"
 #include "video/vga_state.h"
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten/html5.h>
+#endif
+
 // The paletted framebuffer: see palette.frag for what its channels hold. WebGL 2
 // cannot render to 16-bit normalized formats, so the browser build uses half
 // floats (EXT_color_buffer_float), which hold every value written there closely
@@ -141,6 +145,15 @@ static bool setup_context(void *userdata, const video_mode *mode) {
     if(!set_vsync(mode->vsync)) {
         goto error_2;
     }
+#ifdef __EMSCRIPTEN__
+    // The paletted framebuffer is a half-float texture (PALETTED_FORMAT), and
+    // WebGL 2 renders to float textures only with this extension.
+    if(!emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(), "EXT_color_buffer_float")) {
+        log_error("This browser's WebGL 2 cannot draw into floating-point textures (EXT_color_buffer_float), "
+                  "which the game needs. Try an up-to-date browser, or turn on hardware acceleration.");
+        goto error_2;
+    }
+#endif
     if(!create_program(&ctx->palette_prog_id, "palette.vert", "palette.frag")) {
         goto error_2;
     }
