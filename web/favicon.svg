@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- SPDX-License-Identifier: MIT. The page's icon: a red plate in a steel rim with two green eyes, after the game's
+       title emblem (drawn for this page, not taken from the game). -->
+  <path d="M3 7 L9 9 Q16 2 23 9 L29 7 L26 17 L28 27 L20 23 L16 30 L12 23 L4 27 L6 17 Z" fill="#410000" stroke="#a2aaba" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M9 13 L14 13 L12.5 18 Z M23 13 L18 13 L19.5 18 Z" fill="#00df00"/>
+</svg>

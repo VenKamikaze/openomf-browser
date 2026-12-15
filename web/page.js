@@ -20,7 +20,9 @@
 //   window.omfMessages  the game's error message boxes (err_msgbox)
 //   window.omfEscapeLocked  true while full screen holds Escape for the game (Keyboard Lock)
 //   window.omfData   { fromCache, kept, files } of the game data as it was loaded
-//   window.omfTest   FS, audioState, start(), readFile, writeFile, listFiles, syncNow, net (the relay), hidden
+//   window.omfTest   FS, audioState, start(), readFile, writeFile, listFiles, syncNow, net (the relay), hidden,
+//                    room (Module.omfNet), ping (window.omfPing), savedFiles() (the Your files list, as paths)
+//   arena=N          the arena behind the start panel (0-4) instead of a random one
 //                    (the hidden-tab counters of src/platform/web.c)
 //   relay=URL        the vnet relay's WebSocket URL (ws://HOST:PORT/vnet) in place of config.js's relay, which must
 //                    name none, and only on a page served from this machine (see "The relay" below)
@@ -30,8 +32,12 @@
 //   wakeevery=N      let only every Nth wake from the network run a hidden pass (0: none; a failure proof of the
 //                    hidden-tab tests); ticker=0: no ticker worker; nogate=1: hidden passes without a network game
 //
-// Online play (doc/browser-port/PLAN.md, D9 and C5): with a relay, START SERVER in the game's NETWORK PLAY menu makes
-// a room, and the panel under the picture shows its code and an invite link, ?room=CODE, which joins it.
+// Online play (doc/browser-port/PLAN.md, D9, C5 and C6): with a relay, "Host a room" on the start panel (or START
+// SERVER in the game's NETWORK PLAY menu) makes a room, and the console under the picture shows its code and an invite
+// link, ?room=CODE, which joins it ("Join" with the code does too). During an online game the console shows the ping,
+// the number the arena shows (half the round trip to the opponent).
+//
+// The look (page.css, C6): before the start, an arena from the game's own data fills the picture (drawArena below).
 (function () {
   'use strict';
 
@@ -113,6 +119,24 @@
   var netInviteEl = document.getElementById('netinvite');
   var netLinkEl = document.getElementById('netlink');
   var netCopyBtn = document.getElementById('netcopy');
+  var backdropEl = document.getElementById('backdrop');
+  var arenaNameEl = document.getElementById('arenaname');
+  var meterEl = document.getElementById('meter');
+  var onlineEl = document.getElementById('online');
+  var hostBtn = document.getElementById('host');
+  var joinForm = document.getElementById('joinform');
+  var joinCodeEl = document.getElementById('joincode');
+  var joinErrorEl = document.getElementById('joinerror');
+  var deviceEl = document.getElementById('device');
+  var consoleEl = document.getElementById('console');
+  var pingEl = document.getElementById('ping');
+  var pingMsEl = document.getElementById('pingms');
+  var pingBarEl = document.getElementById('pingbar');
+  var pingViaEl = document.getElementById('pingvia');
+  var keysBtn = document.getElementById('keysbtn');
+  var filesBtn = document.getElementById('filesbtn');
+  var fileListEl = document.getElementById('filelist');
+  var noFilesEl = document.getElementById('nofiles');
 
   var FS = null;
   var game = null;                                 // the module instance createOpenOMF resolves
@@ -143,10 +167,13 @@
     setState(isError ? 'error' : 'ended');
     overlay.hidden = false;
     stageEl.classList.remove('running');
-    progressEl.hidden = true;
+    meterEl.hidden = true;
     startBtn.hidden = true;
+    onlineEl.hidden = true;
     helpEl.hidden = true;
     fullscreenBtn.hidden = true;
+    consoleEl.hidden = true;
+    closeSheets(false);
     if (document.fullscreenElement) { document.exitFullscreen().catch(function () {}); }
     if (document.pointerLockElement) { document.exitPointerLock(); }
     showStatus(message, isError);
@@ -184,6 +211,8 @@
     omfNetStatus: function (st) { showRoom(st); },
     // The code of a room this player hosts, once it is ready.
     omfNetRoom: function (code) { console.info('Room code ' + code + ': invite link ' + inviteLink(code)); },
+    // The opponent's ping in ms (-1: the connection ended).
+    omfNetPing: function (ms) { onPing(ms); },
     // the game's error message box (it would be an alert()): shown when the game stops
     omfMessage: function (text) {
       gameMessage = text;
@@ -305,18 +334,62 @@
   }
   function stopSyncing() { clearInterval(syncTimer); }
 
+  // Download and unpacking progress: a stat bar, as on the pilot screen.
   function showProgress(p) {
     showStatus(p.text || '');
-    if (p.phase === 'download' && p.total) {
-      progressEl.hidden = false;
-      progressEl.max = p.total;
-      progressEl.value = p.done;
-    } else if (p.phase === 'unpack' && p.total) {
-      progressEl.hidden = false;
+    if ((p.phase === 'download' || p.phase === 'unpack') && p.total) {
+      meterEl.hidden = false;
       progressEl.max = p.total;
       progressEl.value = p.done;
     } else {
-      progressEl.hidden = true;
+      meterEl.hidden = true;
+    }
+  }
+
+  // ---- The arena behind the start panel --------------------------------------------------------------------
+  // One of the five arenas, from the game's own data (ARENAn.BK, src/formats/bk.c): the header (file id, a byte, the
+  // width and height), then the animations, each starting with the file offset of the next and its number (50 or more
+  // ends them), then the 8-bit background image and the palettes (6-bit VGA colours; the first one is the arena's).
+  var ARENAS = ['Stadium', 'Danger Room', 'Power Plant', 'Fire Pit', 'Desert'];
+  function bkBackground(bytes) {
+    var dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    var w = dv.getUint16(5, true), h = dv.getUint16(7, true);
+    var pos = 9;
+    for (var guard = 0; guard < 64; guard++) {
+      if (pos + 5 > bytes.length) { return null; }
+      var next = dv.getUint32(pos, true);
+      if (bytes[pos + 4] >= 50) { pos += 5; break; }
+      if (next <= pos) { return null; }
+      pos = next;
+    }
+    if (w !== 320 || h !== 200 || pos + w * h + 1 + 768 > bytes.length) { return null; }
+    var pixels = bytes.subarray(pos, pos + w * h);
+    var pal = bytes.subarray(pos + w * h + 1, pos + w * h + 1 + 768);
+    return { w: w, h: h, pixels: pixels, pal: pal };
+  }
+  function drawArena(files) {
+    try {
+      var pick = Math.floor(Math.random() * ARENAS.length);
+      if (TEST && /^[0-4]$/.test(params.get('arena') || '')) { pick = +params.get('arena'); }
+      var f = files.filter(function (x) { return x.name === 'ARENA' + pick + '.BK'; })[0];
+      var bg = f && bkBackground(f.bytes);
+      if (!bg) { return; }
+      var ctx = backdropEl.getContext('2d');
+      var img = ctx.createImageData(bg.w, bg.h);
+      for (var i = 0; i < bg.pixels.length; i++) {
+        var c = bg.pixels[i] * 3;
+        img.data[i * 4] = (bg.pal[c] & 63) * 255 / 63;
+        img.data[i * 4 + 1] = (bg.pal[c + 1] & 63) * 255 / 63;
+        img.data[i * 4 + 2] = (bg.pal[c + 2] & 63) * 255 / 63;
+        img.data[i * 4 + 3] = 255;
+      }
+      ctx.putImageData(img, 0, 0);
+      arenaNameEl.textContent = ARENAS[pick];
+      arenaNameEl.hidden = false;
+      stageEl.classList.add('lit');
+      window.omfArena = ARENAS[pick];
+    } catch (e) {
+      console.warn('no arena behind the start panel:', e);
     }
   }
 
@@ -343,9 +416,10 @@
       return OMFData.load((CONFIG.data || {}).assets, hooks, showProgress);
     }).then(function (data) {
       data.files.forEach(function (f) { FS.writeFile(RESOURCE_DIR + '/' + f.name, f.bytes); });
+      drawArena(data.files);
       window.omfData = { fromCache: data.fromCache, kept: data.kept, files: data.files.length };
       if (data.note) { notes.push(data.note); }
-      progressEl.hidden = true;
+      meterEl.hidden = true;
       startSyncing();
       ready_();
     });
@@ -354,18 +428,23 @@
   function showNote(text) {
     noteEl.textContent = text;
     noteEl.hidden = !text;
-    if (running) { helpEl.textContent = text; helpEl.hidden = false; }
+    if (running) { helpNote = true; helpEl.textContent = text; helpEl.hidden = false; }
   }
   function ready_() {
     setState('ready');
-    showStatus('Ready.');
+    showStatus(ROOM && ONLINE ? 'Ready. You were invited to room ' + ROOM + '.' : 'Ready.');
     if (ROOM && ONLINE) {
-      startBtn.textContent = 'Click to join room ' + ROOM;
+      startBtn.textContent = 'Join room ' + ROOM;
+    } else if (ONLINE) {
+      onlineEl.hidden = false;
     } else if (ROOM) {
       notes.push('This page has no relay for online play, so the room in the link (' + ROOM + ') cannot be joined.');
     }
     if (NET.note) { notes.push(NET.note); }
     if (notes.length) { noteEl.textContent = notes.join('\n'); noteEl.hidden = false; }
+    // Phones and tablets: the game wants keys (or a gamepad); say so, and still let them start.
+    deviceEl.hidden = !(window.matchMedia && window.matchMedia('(pointer: coarse)').matches &&
+      !window.matchMedia('(any-pointer: fine)').matches);
     startBtn.hidden = false;
     startBtn.focus();
   }
@@ -376,9 +455,11 @@
     try { var v = JSON.parse(a); if (Array.isArray(v)) { return v.map(String); } } catch (e) { /* plain words */ }
     return a.split(' ').filter(Boolean);
   }
-  // An invite link joins its room; the test hook's arguments come after.
+  // An invite link joins its room, and the start panel's Host and Join buttons give theirs (online); the test hook's
+  // arguments come after.
+  var chosenArgs = null;
   function gameArgs() {
-    var a = (ROOM && ONLINE) ? ['--connect', 'room:' + ROOM] : [];
+    var a = chosenArgs || ((ROOM && ONLINE) ? ['--connect', 'room:' + ROOM] : []);
     return a.concat(testArgs());
   }
 
@@ -391,7 +472,10 @@
     return u.toString();
   }
   var shownRoom = '';
+  var helpNote = false;                            // the console's help line carries a note (showNote)
+  var lastTransport = '';
   function showRoom(st) {
+    if (st.transport) { lastTransport = st.transport; }
     var key = [st.state, st.hosting, st.code, st.transport, st.errorText].join('|');
     if (key === shownRoom) { return; }
     shownRoom = key;
@@ -399,17 +483,17 @@
     netStatusEl.className = '';
     netStatusEl.textContent = '';
     if (st.state === 'connecting') {
-      text = st.hosting ? 'Making a room on the relay...' : 'Joining room ' + st.code + '...';
+      text = st.hosting ? 'Opening a room...' : 'Joining room ' + st.code + '...';
     } else if (st.state === 'ready' && st.hosting) {
-      netStatusEl.appendChild(document.createTextNode('Room code '));
+      netStatusEl.appendChild(document.createTextNode('Room'));
       var c = document.createElement('span');
       c.className = 'code';
       c.textContent = st.code;
       netStatusEl.appendChild(c);
-      netStatusEl.appendChild(document.createTextNode(' - your opponent enters it in CONNECT TO SERVER, or opens the invite link.'));
+      netStatusEl.appendChild(document.createTextNode('is open. Give your opponent the code or this invite link:'));
       link = inviteLink(st.code);
     } else if (st.state === 'ready') {
-      text = 'In room ' + st.code + ' (' + (st.transport || 'relay') + ').';
+      text = 'In room ' + st.code + '. The host is choosing a pilot and a robot.';
     } else if (st.state === 'failed') {
       text = st.errorText || 'The room failed.';
       netStatusEl.className = 'error';
@@ -419,13 +503,51 @@
     netInviteEl.hidden = !link;
     netLinkEl.textContent = link;
     netLinkEl.href = link || '#';
+    // the console's first cell: the room while there is one, else the keyboard hint
+    if (!helpNote && running) { helpEl.hidden = !netEl.hidden; }
   }
+
+  // ---- The ping ---------------------------------------------------------------------------------------------
+  // The game reports the opponent's ping (src/controller/net_controller.c, the arena's number) every heartbeat, and
+  // -1 when the connection ends. The console shows it at most twice a second, with five bars.
+  var PING_BARS = [40, 70, 110, 170];     // at most this many ms for 5, 4, 3 and 2 bars; more: 1
+  var pingLatest = -1, pingTimer = 0;
+  window.omfPing = { ms: -1, shown: -1, reports: 0 };
+  function pingBars(ms) {
+    for (var i = 0; i < PING_BARS.length; i++) { if (ms <= PING_BARS[i]) { return 5 - i; } }
+    return 1;
+  }
+  function showPing() {
+    pingTimer = 0;
+    var ms = pingLatest;
+    window.omfPing.shown = ms;
+    if (ms < 0) { pingEl.hidden = true; return; }
+    var bars = pingBars(ms);
+    var words = bars >= 4 ? 'good' : bars === 3 ? 'fair' : 'poor';
+    pingMsEl.textContent = String(ms);
+    pingBarEl.className = 'segments ' + words;
+    var cells = pingBarEl.children;
+    for (var i = 0; i < cells.length; i++) { cells[i].className = i < bars ? 'on' : ''; }
+    pingBarEl.setAttribute('aria-valuenow', String(bars));
+    pingBarEl.setAttribute('aria-valuetext', 'A ' + words + ' connection, ' + ms + ' ms');
+    pingViaEl.textContent = lastTransport === 'relay-wt' ? 'Over WebTransport' :
+      lastTransport === 'relay-ws' ? 'Over WebSocket' : '';
+    pingEl.hidden = false;
+  }
+  function onPing(ms) {
+    pingLatest = ms;
+    window.omfPing.ms = ms;
+    window.omfPing.reports++;
+    if (ms < 0) { clearTimeout(pingTimer); showPing(); return; }
+    if (!pingTimer) { pingTimer = setTimeout(showPing, pingEl.hidden ? 0 : 500); }
+  }
+
   netCopyBtn.addEventListener('click', function () {
     var link = netLinkEl.textContent;
     if (!link || !navigator.clipboard) { return; }
     navigator.clipboard.writeText(link).then(function () { netCopyBtn.textContent = 'Copied'; },
-      function () { netCopyBtn.textContent = 'Copy failed'; });
-    setTimeout(function () { netCopyBtn.textContent = 'Copy link'; }, 2000);
+      function () { netCopyBtn.textContent = 'Copying failed: select the link'; });
+    setTimeout(function () { netCopyBtn.textContent = 'Copy invite link'; }, 2500);
   });
   netLinkEl.addEventListener('click', function (e) { e.preventDefault(); });
 
@@ -441,13 +563,17 @@
     } catch (e) { console.warn('could not create the audio context in the click:', e); }
   }
 
-  function start() {
+  // args: the start panel's Host (--listen) or Join (--connect room:CODE); none for Start or an invite link.
+  function start(args) {
     if (running || ended || window.omfState !== 'ready') { return false; }
+    if (Array.isArray(args)) { chosenArgs = args; }
     startBtn.hidden = true;
+    onlineEl.hidden = true;
     overlay.hidden = true;
     noteEl.hidden = true;
     helpEl.hidden = false;
     stageEl.classList.add('running');
+    consoleEl.hidden = false;
     fullscreenBtn.hidden = !stageEl.requestFullscreen;
     running = true;
     setState('running');
@@ -466,7 +592,97 @@
     }
     return true;
   }
-  startBtn.addEventListener('click', start);
+  startBtn.addEventListener('click', function () { start(); });
+
+  // Online from the start panel: host a room, or join one by its code (vnet's codes: 6 symbols, no I, O, 0 or 1).
+  var CODE_RE = /^[A-HJ-NP-Z2-9]{6}$/;
+  hostBtn.addEventListener('click', function () { start(['--listen']); });
+  joinForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var code = joinCodeEl.value.replace(/[\s-]/g, '').toUpperCase();
+    if (!CODE_RE.test(code)) {
+      joinErrorEl.textContent = code ? 'A room code is 6 letters and digits, without I, O, 0 or 1. Check it with your opponent.' :
+        'Enter the room code your opponent gave you.';
+      joinErrorEl.hidden = false;
+      joinCodeEl.setAttribute('aria-invalid', 'true');
+      joinCodeEl.focus();
+      return;
+    }
+    joinErrorEl.hidden = true;
+    joinCodeEl.removeAttribute('aria-invalid');
+    start(['--connect', 'room:' + code]);
+  });
+
+  // ---- Sheets over the picture: the keys, your files --------------------------------------------------------
+  // One at a time. Closing one gives the keyboard back to the game.
+  var sheets = { keys: keysBtn, files: filesBtn };
+  function closeSheets(refocus) {
+    Object.keys(sheets).forEach(function (id) {
+      document.getElementById(id).hidden = true;
+      sheets[id].setAttribute('aria-expanded', 'false');
+    });
+    revokeFiles();
+    if (refocus && running) { canvas.focus(); }
+  }
+  function toggleSheet(id) {
+    var el = document.getElementById(id), open = el.hidden;
+    closeSheets(!open);
+    if (!open) { return; }
+    if (id === 'files') { listSavedFiles(); }
+    el.hidden = false;
+    sheets[id].setAttribute('aria-expanded', 'true');
+    el.querySelector('h2').setAttribute('tabindex', '-1');
+    el.querySelector('h2').focus();
+  }
+  keysBtn.addEventListener('click', function () { toggleSheet('keys'); });
+  filesBtn.addEventListener('click', function () { toggleSheet('files'); });
+  Array.prototype.forEach.call(document.querySelectorAll('.sheet .close'), function (b) {
+    b.addEventListener('click', function () { closeSheets(true); });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('.sheet'), function (el) {
+    el.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.preventDefault(); closeSheets(true); } });
+  });
+
+  // Screenshots (F1: state/screenshot/*.png) and recordings (state/rec/*.rec), newest first, as downloads.
+  var fileUrls = [];
+  function revokeFiles() { fileUrls.forEach(function (u) { URL.revokeObjectURL(u); }); fileUrls = []; }
+  function kb(n) { return n < 1024 ? n + ' bytes' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
+  function listSavedFiles() {
+    revokeFiles();
+    fileListEl.textContent = '';
+    var found = [];
+    [['screenshot', 'image/png'], ['rec', 'application/octet-stream']].forEach(function (d) {
+      var dir = STATE_DIR + '/' + d[0];
+      if (!FS || !exists(dir)) { return; }
+      FS.readdir(dir).forEach(function (name) {
+        if (name === '.' || name === '..') { return; }
+        try {
+          var st = FS.stat(dir + '/' + name);
+          if (FS.isFile(st.mode)) { found.push({ path: dir + '/' + name, name: name, type: d[1], size: st.size, mtime: +st.mtime }); }
+        } catch (e) { /* gone */ }
+      });
+    });
+    found.sort(function (a, b) { return b.mtime - a.mtime; });
+    found.forEach(function (f) {
+      var li = document.createElement('li');
+      var a = document.createElement('a');
+      var url = URL.createObjectURL(new Blob([FS.readFile(f.path)], { type: f.type }));
+      fileUrls.push(url);
+      a.href = url;
+      a.download = f.name;
+      a.textContent = f.name;
+      var meta = document.createElement('span');
+      meta.className = 'meta';
+      meta.textContent = (f.type === 'image/png' ? 'Screenshot, ' : 'Recording, ') + kb(f.size) + ', ' +
+        new Date(f.mtime).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+      li.appendChild(a);
+      li.appendChild(meta);
+      fileListEl.appendChild(li);
+    });
+    noFilesEl.hidden = found.length > 0;
+    window.omfFiles = found.map(function (f) { return f.path; });
+    return window.omfFiles;
+  }
   // A click on the picture gives the game the keyboard again (after a click on the page's buttons, say).
   canvas.addEventListener('mousedown', function () { if (running) { canvas.focus(); } });
 
@@ -508,7 +724,7 @@
   }
   fullscreenBtn.addEventListener('click', function () { toggleFullscreen(); canvas.focus(); });
   document.addEventListener('fullscreenchange', function () {
-    fullscreenBtn.textContent = document.fullscreenElement ? 'Leave full screen (F11)' : 'Full screen (F11)';
+    fullscreenBtn.textContent = document.fullscreenElement ? 'Leave full screen' : 'Full screen';
     if (!document.fullscreenElement) {
       // the browser drops the lock as full screen ends; say so for the tests, and unlock in case one does not
       window.omfEscapeLocked = false;
@@ -563,7 +779,9 @@
       syncNow: syncNow,
       net: NET,
       get hidden() { return Module.omfHidden ? Module.omfHidden.stat : null; },
-      get room() { return Module.omfNet || null; }
+      get room() { return Module.omfNet || null; },
+      get ping() { return window.omfPing; },
+      savedFiles: listSavedFiles
     };
   }
 
@@ -573,7 +791,8 @@
   // error) and then waits for ever: while the page is still loading, either ends it with a message.
   function loadFailed(e) {
     if (window.omfState !== 'loading') { return; }
-    finish('The game files could not be loaded (' + describe(e) + '). Check the connection and reload the page.', true);
+    console.warn('loading the game failed:', e);
+    finish('The game files could not be loaded. Check your connection and reload the page.', true);
   }
   window.addEventListener('unhandledrejection', function (ev) { loadFailed(ev.reason); });
   window.addEventListener('error', function (ev) { loadFailed(ev.error || ev.message); });
@@ -587,6 +806,9 @@
       return prepare();
     }).catch(function (e) { finish('Could not start: ' + describe(e), true); });
   };
-  script.onerror = function () { finish('Could not load openomf.js. Is the page served with the build next to it?', true); };
+  script.onerror = function () {
+    console.warn('openomf.js did not load: is the page served with the build next to it?');
+    finish('The game files could not be loaded. Check your connection and reload the page.', true);
+  };
   document.head.appendChild(script);
 })();

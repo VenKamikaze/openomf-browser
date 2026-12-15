@@ -98,7 +98,7 @@ async function main() {
     await page.waitForTimeout(1000);
     s = await state();
     check(s.full === null, 'holding Escape leaves full screen', JSON.stringify(s));
-    check(!s.locked && s.button === 'Full screen (F11)', 'the lock ends with full screen, and the button says so', JSON.stringify(s));
+    check(!s.locked && s.button === 'Full screen', 'the lock ends with full screen, and the button says so', JSON.stringify(s));
 
     // Full screen again, left by the button: the lock comes and goes with it.
     await page.click('#fullscreen');

@@ -223,7 +223,8 @@ static void fail(int err, const char *text) {
 // The failure of a room as a sentence for the player.
 static void describe(int err, bool was_ready, char *out, size_t len) {
 #ifdef __EMSCRIPTEN__
-    const char *hint = "Is the relay running, and does it accept this page?";
+    // A player can't fix the relay: tell them what they can do.
+    const char *hint = "Check your connection and try again in a minute.";
 #else
     const char *hint = "Is net_relay_udp right, and is the relay running?";
 #endif

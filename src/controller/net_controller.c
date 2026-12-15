@@ -12,6 +12,7 @@
 #include "game/scenes/arena.h"
 #include "game/utils/serial.h"
 #include "game/utils/settings.h"
+#include "platform/web.h"
 #include "platform/time.h"
 #include "utils/allocator.h"
 #include "utils/list.h"
@@ -663,6 +664,7 @@ static int net_controller_count_game_state_clones(controller *ctrl, game_state *
 
 void net_controller_free(controller *ctrl) {
     wtf *data = ctrl->data;
+    web_net_ping(-1);
 
     if(data->trace_file) {
         char buf[255];
@@ -941,6 +943,8 @@ int net_controller_tick(controller *ctrl, uint32_t ticks0, ctrl_event **ev) {
                             } else {
                                 ctrl->rtt = avg_rtt(data) * game_state_ms_per_dyntick(ctrl->gs);
                             }
+                            // The page's ping meter: the arena's number (arena.c shows rtt / 2).
+                            web_net_ping(ctrl->rtt / 2);
                             data->outstanding_hb = 0;
                             data->last_hb = ticks;
                         } else {

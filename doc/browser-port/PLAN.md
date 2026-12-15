@@ -1,6 +1,6 @@
 # Browser port and vnet networking: work plan
 
-Status: **revision 2 (14 Dec 2026); C1 to C5 done (see their implementation notes; C4's lobby check still needs a machine with open UDP), C6 and C7 not started.** Revision 2 records the user's answers to revision 1's open questions (section 0, items 4-7). This file is the hand-off for the chunks below. Each chunk is meant to be finished, reviewed and fixed in one session, the way the Yamagi Quake II and Doom Legacy browser ports were done.
+Status: **revision 2 (14 Dec 2026); C1 to C6 done (see their implementation notes; C4's lobby check still needs a machine with open UDP), C7 not started.** Revision 2 records the user's answers to revision 1's open questions (section 0, items 4-7). This file is the hand-off for the chunks below. Each chunk is meant to be finished, reviewed and fixed in one session, the way the Yamagi Quake II and Doom Legacy browser ports were done.
 
 **Repos and pins**
 
@@ -472,6 +472,31 @@ Status: **revision 2 (14 Dec 2026); C1 to C5 done (see their implementation note
   - Every error path is triggered in a test (bad code, relay down, room full).
   - No console errors.
   - Lighthouse accessibility ≥ 90 on the landing page.
+- **Implementation notes (done 15 Dec 2026):**
+  - **The design (the user asked for "flashy, well designed and tailored to the game's style"):** the page borrows One Must Fall's own screens rather than a generic game look. Every colour is sampled from the game: the title emblem (chrome letters on a stippled blood-red plate in a steel rim, green eyes) and the pilot screens (blue grid panels in a double green frame, green stat bars, yellow for what is picked).
+    - **The hero:** before the start, the picture shows one of the five arenas (Stadium, Danger Room, Power Plant, Fire Pit, Desert), drawn pixel-sharp from the game's own `ARENAn.BK`. `page.js` reads the BK background and palette in about 30 lines of JS (header, the animations skipped by their next-offset chain, the 8-bit image, 6-bit VGA colours). The arena's lights come up once the data is ready (a short flicker, the page's only motion; none with reduced motion).
+    - **Panels:** the start panel, the console under the picture and the sheets are the game's blue grid panels. The download progress and the ping are its stat bars.
+    - **Chrome on a red plate means One Must Fall itself:** the `OpenOMF` nameplate and the Start button.
+    - **Type:** Big Shoulders Display (tall, heavy, condensed, like the emblem's lettering) for the nameplate, Start, room codes and the ping number. Chakra Petch (squared, technical) for everything else, in sentence case. Both are OFL, cut to Latin-1 and served from `web/fonts/` (46 KB in all; `web/fonts/README.md` has the source and the commands).
+    - **Considered and cut:** the emblem's gold circuit traces as decoration. The masthead stays compact so that the arena is the one bold thing.
+    - The favicon is an SVG drawn for the page after the emblem (a red plate, a steel rim, green eyes), not taken from the game.
+  - **The ping (asked for by the user):** `net_controller` reports the opponent's ping at every heartbeat (`web_net_ping`, `Module.omfNetPing`), and -1 when the connection ends. It is the arena's own number (`arena.c` shows `rtt / 2`), so the page and the game never disagree. The console shows it at most twice a second, from character selection to the end of the match, with five bars (40, 70, 110, 170 ms; green, yellow when fair, red when poor), the transport (WebTransport or WebSocket), and a `role="meter"` with words for screen readers ("A good connection, 17 ms"). On the test relay: 17-19 ms, five bars.
+  - **Online from the start panel (more than the plan asked):** with a relay, the start panel also offers "Host a room" (`--listen`) and "Join" with a code field, as well as Start. The code is checked on the page (6 symbols of vnet's alphabet; spaces and dashes are dropped, lower case is accepted) with a plain message. The game's NETWORK PLAY menu still works the same.
+  - **The console under the picture:** the room while there is one (its code in large yellow letters, the invite link and "Copy invite link"), else the keyboard hint; the ping; Keys, Your files, Full screen.
+  - **Keys:** a sheet over the picture with the default bindings of both players and the page's keys (Esc, F1, F11), where to change them, and that Help in the game lists each robot's special moves. Escape or "Back to the game" closes it and gives the game the keyboard again.
+  - **Your files:** screenshots (F1, `state/screenshot`) and match recordings (`state/rec`), newest first, as downloads (blob URLs, revoked when the sheet closes).
+  - **Phones and tablets:** with only a coarse pointer, the start panel says a keyboard or gamepad is needed. Start stays, for a gamepad.
+  - **Room errors in plain words** (the game's own text, `net_vnet.c`, shown in the console in the warning colour). The browser's hint is now what a player can do ("Check your connection and try again in a minute."), not a question about the relay's configuration. Tested: no such room, relay down, room full.
+  - **Room full needs a relay with `-max-members 2`.** The relay's default is 8, shared with the other ports, so on the shared relay a third player gets into the room and the game then reports "The room's host did not answer." (C4's 5 s check), not "That room is full". Rooms of two for OpenOMF would need vnet to let a room's creator set its limit: a candidate for the vnet MVP document's list, not done here.
+  - **Load failures** now read "The game files could not be loaded. Check your connection and reload the page." The technical cause goes to the console.
+  - **Found by the old tests, fixed:**
+    - The stage's width came out fractional (890.66 px), so the canvas did not hold exactly 4:3 and an element screenshot took in a row of the rim; `singleplayer.js`'s health-bar check missed by 3 px. The width is now rounded down to a multiple of 4 px (CSS `round()`), so the picture has whole pixels and is sharper. The rim is drawn outside the stage.
+    - My `display: block` on the Start button overrode its `hidden` attribute, so it showed while loading (the screenshots showed it). `[hidden]` now always wins.
+    - `render.js` sized the stage for the old 1 px border and `fullscreen.js` expected the old button text; both updated.
+  - **Tests:**
+    - `tests/web/page.js`: 53 checks with a screenshot of each state in `build-web/screens` (loading, ready, ready with the online part, the join form's refusals, running, keys, files with a real F1 screenshot downloaded and checked as a PNG, a phone, a room hosted and joined from the start panels with the ping on both sides, the ping gone when the opponent leaves, the three room errors, a page that cannot load the game), and no console errors in any of them.
+    - `tests/web/lighthouse.sh`: Lighthouse accessibility **100** on the landing page, with and without the online part.
+    - Still passing: `singleplayer.js` 33/33, `fullscreen.js` 13/13 (under `xvfb-run`), `render.js` 98/98, the netplay scenarios, unit tests 298/298 (GCC, Clang) and 294/294 (no vnet).
 
 ### C7. Deployment guide, docs, release packaging, one-shot test runner (standard)
 

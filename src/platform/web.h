@@ -26,6 +26,11 @@ void web_net_status(const char *json, const char *new_room_code);
 // page asked for one that has not started yet (Module.omfNetPending).
 bool web_net_game(bool room_active);
 
+// The opponent's ping in ms as the arena shows it (half the ENet round trip),
+// whenever the network controller measures it; -1 when the connection ends.
+// Goes to Module.omfNetPing (the page's ping meter).
+void web_net_ping(int ms);
+
 // True during a hidden pass: run the ticks, draw nothing.
 bool web_hidden_pass(void);
 void web_set_hidden_pass(bool on);
@@ -41,6 +46,9 @@ static inline void web_net_status(const char *json, const char *new_room_code) {
 }
 static inline bool web_hidden_pass(void) {
     return false;
+}
+static inline void web_net_ping(int ms) {
+    (void)ms;
 }
 
 #endif

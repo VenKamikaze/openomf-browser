@@ -166,8 +166,8 @@ function watch(page, problems) {
 async function runGame(page, base, args, conf, rec) {
   await page.goto(base + '&persist=0&args=' + encodeURIComponent(JSON.stringify(args)));
   await page.waitForFunction(() => ['ready', 'error', 'ended'].includes(window.omfState), null, { timeout: 60000 });
-  // the canvas exactly 640x480, as the native window (the stage has a 1 px border)
-  await page.addStyleTag({ content: '#stage { width: ' + (W + 2) + 'px !important; height: ' + (H + 2) + 'px !important; aspect-ratio: auto !important; }' });
+  // the canvas exactly 640x480, as the native window (the stage's rim is outside it)
+  await page.addStyleTag({ content: 'main { width: ' + W + 'px !important; } #stage { width: ' + W + 'px !important; height: ' + H + 'px !important; aspect-ratio: auto !important; }' });
   await page.evaluate(([confText, recBytes]) => {
     window.omfTest.writeFile('/persist/config/openomf.conf', confText);
     if (recBytes) { window.omfTest.writeFile('/persist/state/test.rec', new Uint8Array(recBytes)); }

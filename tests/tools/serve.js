@@ -18,6 +18,7 @@ const repo = path.resolve(__dirname, '..', '..');
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm',
   '.txt': 'text/plain; charset=utf-8', '.json': 'application/json', '.zip': 'application/zip',
+  '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png',
 };
 
 function makeHandler(root, requests) {

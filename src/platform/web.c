@@ -282,8 +282,14 @@ EM_JS(void, web_net_status_js, (const char *json, const char *code), {
     if (typeof Module.omfNetStatus === "function") {
         Module.omfNetStatus(st);
     }
-    if (code &&typeof Module.omfNetRoom === "function") {
+    if (code && typeof Module.omfNetRoom === "function") {
         Module.omfNetRoom(UTF8ToString(code));
+    }
+})
+
+EM_JS(void, web_net_ping, (int ms), {
+    if (typeof Module.omfNetPing === "function") {
+        Module.omfNetPing(ms);
     }
 })
 
