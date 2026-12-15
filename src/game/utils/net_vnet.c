@@ -52,9 +52,11 @@ void net_room_set_relay_override(const char *host_port) {
     snprintf(relay_udp_override, sizeof(relay_udp_override), "%s", host_port ? host_port : "");
 }
 
+#ifndef __EMSCRIPTEN__
 static const char *relay_udp(void) {
     return relay_udp_override[0] ? relay_udp_override : settings_get()->net.net_relay_udp;
 }
+#endif
 
 bool net_room_relay_configured(void) {
 #ifdef __EMSCRIPTEN__
