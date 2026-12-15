@@ -7,6 +7,7 @@
 #include "game/game_state.h"
 #include "game/gui/gui.h"
 #include "game/protos/scene.h"
+#include "game/utils/net_vnet.h"
 #include "game/utils/settings.h"
 #include "utils/allocator.h"
 #include "utils/c_string_util.h"
@@ -20,7 +21,10 @@ typedef struct {
     component *port_input;
     component *connect_button;
     component *cancel_button;
+    component *status_label;
     scene *s;
+    bool room;    // joining a room on the relay (the address was a room code)
+    bool joining; // the room is being entered: ENet connects once it is ready
 } connect_menu_data;
 
 enum
@@ -44,8 +48,69 @@ void menu_connect_free(component *c) {
     }
     local->controllers_created = 0;
     local->host = NULL;
+    if(local->room) {
+        net_room_release();
+    }
     omf_free(local);
     menu_set_userdata(c, local);
+}
+
+static void menu_connect_set_status(connect_menu_data *local, const char *text) {
+    if(local->status_label) {
+        label_set_text(local->status_label, text);
+    }
+    if(text[0]) {
+        log_info("connect: %s", text);
+    }
+}
+
+// Gives up on a room: the reason shows, and the fields can be used again.
+static void menu_connect_room_failed(connect_menu_data *local, const char *text) {
+    if(local->host && !local->controllers_created) {
+        enet_host_destroy(local->host);
+    }
+    local->host = NULL;
+    local->joining = false;
+    local->connect_start = 0;
+    if(local->room) {
+        net_room_release();
+        local->room = false;
+    }
+    menu_connect_set_status(local, text);
+    component_disable(local->connect_button, 0);
+    component_disable(local->addr_input, 0);
+    if(local->port_input) {
+        component_disable(local->port_input, 0);
+    }
+}
+
+// The address is a room code: join the room; ENet connects to the room's host
+// once the room is entered (menu_connect_tick).
+static void menu_connect_start_room(component *c, connect_menu_data *local, const char *code) {
+    if(!net_room_supported()) {
+        menu_connect_set_status(local, "This build has no rooms (it was built without vnet).");
+        return;
+    }
+    local->room = true;
+    if(!net_room_open(code)) {
+        net_room_status st;
+        net_room_get_status(&st);
+        menu_connect_room_failed(local, st.error_text);
+        return;
+    }
+    local->host = net_room_enet_host_create(NULL, 1, 3);
+    if(local->host == NULL) {
+        menu_connect_room_failed(local, "Failed to make the ENet host.");
+        return;
+    }
+    local->joining = true;
+    component_disable(local->connect_button, 1);
+    component_disable(local->addr_input, 1);
+    if(local->port_input) {
+        component_disable(local->port_input, 1);
+    }
+    menu_select(component_get_parent(c), local->cancel_button);
+    menu_connect_set_status(local, "Connecting to the relay...");
 }
 
 void menu_connect_start(component *c, void *userdata) {
@@ -58,6 +123,22 @@ void menu_connect_start(component *c, void *userdata) {
     // Free old saved address, and set new
     omf_free(settings_get()->net.net_connect_ip);
     settings_get()->net.net_connect_ip = omf_strdup(addr);
+
+    // A room: "room:CODE", or a bare code when there is a relay (natively a
+    // bare code could be a host name, "server" say, so only then).
+    char code[NET_ROOM_CODE_LEN + 1];
+    bool prefixed = omf_strncasecmp(addr, "room:", 5) == 0;
+#ifdef __EMSCRIPTEN__
+    prefixed = true; // rooms only
+#endif
+    if((prefixed || net_room_relay_configured()) && net_room_parse_code(addr, code)) {
+        menu_connect_start_room(c, local, code);
+        return;
+    }
+    if(prefixed) {
+        menu_connect_set_status(local, "That is not a room code: a room code is six letters and digits.");
+        return;
+    }
 
     { // parse port
         int port = 0;
@@ -78,11 +159,14 @@ void menu_connect_start(component *c, void *userdata) {
         log_debug("Failed to initialize ENet client");
         return;
     }
+    net_set_mtu(local->host);
 
     // Disable connect button and address input field
     component_disable(local->connect_button, 1);
     component_disable(local->addr_input, 1);
-    component_disable(local->port_input, 1);
+    if(local->port_input) {
+        component_disable(local->port_input, 1);
+    }
     menu_select(component_get_parent(c), local->cancel_button);
 
     // Set address
@@ -114,12 +198,38 @@ void menu_connect_cancel(component *c, void *userdata) {
     }
     local->controllers_created = 0;
     local->host = NULL;
+    local->joining = false;
+    if(local->room) {
+        net_room_release();
+        local->room = false;
+    }
 }
 
 void menu_connect_tick(component *c) {
     connect_menu_data *local = menu_get_userdata(c);
     game_state *gs = local->s->gs;
-    if(local->host) {
+    if(local->room && !local->controllers_created) {
+        net_room_status st;
+        net_room_get_status(&st);
+        if(st.state == NET_ROOM_FAILED) {
+            menu_connect_room_failed(local, st.error_text);
+            return;
+        }
+        if(local->joining && st.state == NET_ROOM_READY) {
+            ENetAddress address;
+            net_room_host_address(&address);
+            local->joining = false;
+            if(enet_host_connect(local->host, &address, 3, 0) == NULL) {
+                menu_connect_room_failed(local, "Unable to connect to the room's host.");
+                return;
+            }
+            char buf[80];
+            snprintf(buf, sizeof(buf), "In room %s. Connecting to the host...", st.code);
+            menu_connect_set_status(local, buf);
+            time(&local->connect_start);
+        }
+    }
+    if(local->host && !local->joining) {
         ENetEvent event;
         while(!local->controllers_created && enet_host_service(local->host, &event, 0) > 0) {
             if(event.type != ENET_EVENT_TYPE_CONNECT) {
@@ -177,6 +287,10 @@ void menu_connect_tick(component *c) {
 
         if(!local->controllers_created && difftime(time(NULL), local->connect_start) > 5.0) {
             log_debug("connection timed out");
+            if(local->room) {
+                menu_connect_room_failed(local, "The room's host did not answer.");
+                return;
+            }
             menu_connect_cancel(local->cancel_button, local->s);
         }
 
@@ -205,23 +319,39 @@ component *menu_connect_create(scene *s) {
     local->controllers_created = 0;
     local->connect_start = 0;
 
-    local->addr_input = textinput_create(40, "Enter an IP address or hostname you wish to connect to.",
-                                         settings_get()->net.net_connect_ip);
-    local->port_input = textinput_create(highest_port_digits + 1, "Enter the remote port you wish to connect to.", "");
-    textinput_set_font(local->addr_input, FONT_BIG);
+#ifdef __EMSCRIPTEN__
+    // Rooms only: no port.
+    local->addr_input = textinput_create(40, "Enter the code of the room you wish to join.", "");
+    local->port_input = NULL;
+#else
+    local->addr_input =
+        textinput_create(40,
+                         net_room_relay_configured() ? "Enter an IP address or hostname, or a room code, to connect to."
+                                                     : "Enter an IP address or hostname you wish to connect to.",
+                         settings_get()->net.net_connect_ip);
+    local->port_input = textinput_create(
+        highest_port_digits + 1, "Enter the remote port you wish to connect to (not used for a room code).", "");
     textinput_set_font(local->port_input, FONT_BIG);
     menu_connect_reset_port_input(local);
-    textinput_set_wheel_charset(local->addr_input, " 0123456789.-ABCDEFGHIJKLMNOPQRSTUVWXYZ");
     textinput_set_wheel_charset(local->port_input, " 0123456789");
+#endif
+    textinput_set_font(local->addr_input, FONT_BIG);
+    textinput_set_wheel_charset(local->addr_input, " 0123456789.-:ABCDEFGHIJKLMNOPQRSTUVWXYZ");
 
     local->connect_button =
         button_create("CONNECT", "Connect to the provided IP address.", false, false, menu_connect_start, s);
     local->cancel_button = button_create("CANCEL", "Exit from this menu.", false, false, menu_connect_cancel, s);
     component_set_id(local->connect_button, NETWORK_CONNECT_IP_BUTTON_ID);
     menu_attach(menu, local->addr_input);
-    menu_attach(menu, local->port_input);
+    if(local->port_input) {
+        menu_attach(menu, local->port_input);
+    }
     menu_attach(menu, local->connect_button);
     menu_attach(menu, local->cancel_button);
+    local->status_label = label_create("");
+    component_set_size_hints(local->status_label, 151, -1);
+    label_set_text_horizontal_align(local->status_label, TEXT_ALIGN_CENTER);
+    menu_attach(menu, local->status_label);
 
     menu_set_userdata(menu, local);
     menu_set_free_cb(menu, menu_connect_free);

@@ -2,8 +2,8 @@
 # USE_VNET: ENet and vnet from the git submodules in ext/, instead of a
 # system or vcpkg ENet. Defines openomf::enet and openomf::vnet.
 #
-# ENet's own operating-system layer (unix.c, win32.c) is still built here;
-# the vnet replacement for it comes with doc/browser-port/PLAN.md, D2 and C4.
+# ENet's operating-system layer is ext/enet-vnet/enet_vnet.c: ENet's hosts
+# send through vnet (doc/browser-port/PLAN.md, D2).
 
 set(OMF_VNET_DIR "${CMAKE_SOURCE_DIR}/ext/vnet")
 if(NOT EXISTS "${CMAKE_SOURCE_DIR}/ext/enet/include/enet/enet.h" OR NOT EXISTS "${OMF_VNET_DIR}/CMakeLists.txt")

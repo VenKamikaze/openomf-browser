@@ -7,6 +7,7 @@
 #include "game/game_player.h"
 #include "game/game_state.h"
 #include "game/gui/osd/osd.h"
+#include "game/utils/net_vnet.h"
 #include "game/utils/settings.h"
 #include "platform/time.h"
 #include "resources/languages.h"
@@ -313,6 +314,9 @@ static bool engine_frame(engine_loop *l) {
     if(!(run && game_state_is_running(l->gs))) {
         return false;
     }
+
+    // A room on the relay: entered, ready, failed (game/utils/net_vnet.h).
+    net_room_tick();
 
     // Handle events
     while(SDL_PollEvent(&e)) {

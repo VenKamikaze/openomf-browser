@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+#
+# Two native games fight a whole match over the network, and the test checks
+# that both saw the same match. (doc/browser-port/PLAN.md, C4.)
+#
+#   tests/net/test-fight.sh room   # through a local vnet relay, by room code
+#   tests/net/test-fight.sh ip     # directly, by IP address and port
+#
+# The host is started with --listen (and --relay: a room), the joiner with
+# --connect (room:CODE, or 127.0.0.1 and the host's port). Both record the
+# match (--rec). xdotool picks a pilot and a robot on both sides, then the
+# host walks right and punches until the joiner's robot is beaten. Checks:
+#   * the joiner connected (in the room first, for a room);
+#   * both sides logged "Match over" with the same winner and scores;
+#   * both RECs have the same moves (rectool's dump, but for the two lines
+#     that say which side was local);
+#   * no game-state hash or setup mismatch was logged.
+#
+# OPENOMF_BIN_host or OPENOMF_BIN_join runs another binary on that side: an
+# older build (ENet's own sockets, say), to check that the two play together;
+# the checks of that side's log are left out then.
+#
+# T_FIGHT_SECS (default 300) bounds the fight. T_IMPAIR="lat=40,jit=10,loss=2" impairs every vnet context of both games
+# (VNET_IMPAIR): the relay's, or the direct UDP one.
+#
+# Needs a native USE_VNET=ON build with tools (NATIVE_BUILD, default build/;
+# -DUSE_TOOLS=ON for rectool), the game data (ASSETS_ZIP), Xvfb, xdotool and,
+# for a room, Go (scripts/build-relay.sh). Takes about two minutes.
+set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+mode="${1:-room}"
+case "$mode" in
+	room) t_needs relay ;;
+	ip) t_needs ;;
+	*) echo "usage: $0 room|ip" >&2; exit 2 ;;
+esac
+T_ENV=""
+[ -n "${T_IMPAIR:-}" ] && T_ENV="VNET_IMPAIR=$T_IMPAIR"
+fight_secs="${T_FIGHT_SECS:-300}"
+
+# A side that runs another binary (OPENOMF_BIN_host, OPENOMF_BIN_join: an
+# older build) may not log the outcome; the RECs are compared all the same.
+outcome_sides=""
+[ -z "${OPENOMF_BIN_host:-}" ] && outcome_sides="host"
+[ -z "${OPENOMF_BIN_join:-}" ] && outcome_sides="$outcome_sides join"
+[ -n "$outcome_sides" ] || { echo "one side must be this build" >&2; exit 2; }
+
+host_rec="$t_tmp/host.rec"
+join_rec="$t_tmp/join.rec"
+
+if [ "$mode" = room ]; then
+	t_note "a room on a local relay${T_IMPAIR:+ (impaired: $T_IMPAIR)}"
+	t_start_relay
+	t_game host --listen --relay "127.0.0.1:$relay_port" --rec "$host_rec"
+	code="$(t_room_code "$t_tmp/host.log" 20)"
+	t_check "the host made a room" test -n "$code"
+	[ -n "$code" ] || t_result
+	t_ok "room code $code"
+	t_game join --connect "room:$code" --relay "127.0.0.1:$relay_port" --rec "$join_rec"
+	t_check "the joiner entered the room" t_wait_for "$t_tmp/join.log" "room: in room $code" 20
+else
+	t_note "direct IP${T_IMPAIR:+ (impaired: $T_IMPAIR)}"
+	port=$((20000 + RANDOM % 20000))
+	t_game host --listen --port "$port" --rec "$host_rec"
+	t_check "the host listens" t_wait_for "$t_tmp/host.log" "bound to port $port" 20
+	t_game join --connect 127.0.0.1 --port "$port" --rec "$join_rec"
+fi
+host_x="$display_host"
+join_x="$display_join"
+
+t_check "the host saw the joiner connect" t_wait_for "$t_tmp/host.log" "client connected" 30
+t_check "the joiner connected to the host" t_wait_for "$t_tmp/join.log" "connected to server" 30
+t_check "both sides are ready" t_wait_for "$t_tmp/host.log" "network peer is ready" 30
+t_wait_for "$t_tmp/join.log" "network peer is ready" 30
+
+# The keyboard goes to the window under the pointer (no window manager).
+DISPLAY="$host_x" xdotool mousemove 320 240
+DISPLAY="$join_x" xdotool mousemove 320 240
+sleep 2
+# A pilot, then a robot, on both sides (Return is punch, which selects).
+for i in 1 2; do
+	t_key "$host_x" Return; t_key "$join_x" Return
+	sleep 1.5
+done
+
+# The fight: the host walks for a second and punches twice, right, right,
+# left, and again, until the match is over. (Not Right held while punching:
+# that is a forward punch, which does not advance, so the host would stay
+# where its first hits pushed the joiner. Left now and then: the robots can
+# cross, and then the joiner is on the left; the right wall stops the host.)
+t_note "fighting (at most $fight_secs s)"
+end=$((SECONDS + fight_secs))
+while [ $SECONDS -lt $end ]; do
+	over=1
+	for side in $outcome_sides; do grep -q "Match over" "$t_tmp/$side.log" || over=0; done
+	[ "$over" = 1 ] && break
+	kill -0 "$pid_host" 2>/dev/null && kill -0 "$pid_join" 2>/dev/null || break
+	for dir in Right Right Left; do
+		t_key "$host_x" "$dir" 1
+		t_key "$host_x" Return; sleep 0.3
+		t_key "$host_x" Return; sleep 0.3
+	done
+done
+
+outcomes=()
+for side in $outcome_sides; do
+	o="$(grep -o 'Match over: .*' "$t_tmp/$side.log" | sed 's/\x1b\[[0-9;]*m//g' | head -1)"
+	t_check "$side saw the match end ($o)" test -n "$o"
+	outcomes+=("$o")
+done
+[ "${#outcomes[@]}" = 2 ] && t_check "both saw the same winner and scores" test "${outcomes[0]}" = "${outcomes[1]}"
+
+# Leaving the arena writes the RECs (both go back to the pilot selection).
+# An older binary on one side records nothing (--rec was for local games).
+for side in $outcome_sides; do
+	t_check "$side wrote its REC" t_wait_for_file "$t_tmp/$side.rec" 20
+done
+if [ -s "$host_rec" ] && [ -s "$join_rec" ]; then
+	"$native_build/rectool" -f "$host_rec" | grep -v 'Control:' > "$t_tmp/host-rec.txt"
+	"$native_build/rectool" -f "$join_rec" | grep -v 'Control:' > "$t_tmp/join-rec.txt"
+	moves="$(grep -c 'PUNCH' "$t_tmp/host-rec.txt")"
+	t_check "the RECs have the host's punches ($moves)" test "$moves" -gt 10
+	t_check "both RECs have the same moves" diff -u "$t_tmp/host-rec.txt" "$t_tmp/join-rec.txt"
+fi
+
+for side in $outcome_sides; do
+	t_check "$side: the game states agreed" t_wait_for "$t_tmp/$side.log" "arena hashes agree" 1
+	t_check "$side: no hash or setup mismatch" \
+		bash -c "! grep -E 'hash mismatch|mismatch, we had' '$t_tmp/$side.log'"
+	t_check "$side: no datagram refused" bash -c "! grep -q 'enet-vnet: refused' '$t_tmp/$side.log'"
+done
+if [ -n "${T_IMPAIR:-}" ]; then
+	t_check "vnet took the impairment" t_wait_for "$t_tmp/host.log" "impairment from" 1
+fi
+
+t_result

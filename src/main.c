@@ -1,6 +1,7 @@
 #include "controller/joystick.h"
 #include "engine.h"
 #include "game/game_state.h"
+#include "game/utils/net_vnet.h"
 #include "game/utils/settings.h"
 #include "game/utils/version.h"
 #include "platform/time.h"
@@ -52,10 +53,12 @@ typedef enum main_stage
 static char *ip = NULL;
 static char *lobbyaddr = NULL;
 static char *oldlobbyaddr = NULL;
+static char *relayaddr = NULL;
+static char *oldrelayaddr = NULL;
 static char *trace_file = NULL;
 static engine_init_flags init_flags;
 #if defined(USE_ARGTABLE)
-static void *argtable[19];
+static void *argtable[20];
 #endif
 
 static void main_close(main_stage stage) {
@@ -63,6 +66,7 @@ static void main_close(main_stage stage) {
         engine_close();
     }
     if(stage >= STAGE_ENET) {
+        net_room_shutdown();
         enet_deinitialize();
     }
     if(stage >= STAGE_JOYSTICK) {
@@ -75,6 +79,10 @@ static void main_close(main_stage stage) {
         if(oldlobbyaddr) {
             // we probably don't want to save this override
             settings_get()->net.net_lobby_address = oldlobbyaddr;
+        }
+        if(relayaddr) {
+            // nor this one (--relay)
+            settings_get()->net.net_relay_udp = oldrelayaddr;
         }
         settings_save();
         settings_free();
@@ -92,6 +100,7 @@ static void main_close(main_stage stage) {
     }
     omf_free(ip);
     omf_free(lobbyaddr);
+    omf_free(relayaddr);
     omf_free(trace_file);
 #if defined(USE_ARGTABLE)
     arg_freetable(argtable, N_ELEMENTS(argtable));
@@ -124,7 +133,10 @@ int main(int argc, char *argv[]) {
     struct arg_lit *lobby = arg_lit0(NULL, "lobby", "Enter network game lobby");
     struct arg_str *lobbyarg =
         arg_str0(NULL, "lobby-addr", "<lobby server>", "Use <lobby server> as the lobby address to connect to");
-    struct arg_str *connect = arg_str0("c", "connect", "<host>", "Connect to a remote game");
+    struct arg_str *connect =
+        arg_str0("c", "connect", "<host>", "Connect to a remote game (room:CODE joins a room on the relay)");
+    struct arg_str *relay = arg_str0(NULL, "relay", "<host:port>",
+                                     "Use the vnet relay at <host:port> for rooms; with --listen, host a room");
     struct arg_str *force_audio_backend =
         arg_str0(NULL, "force-audio-backend", "<force-audio-backend>", "Force an audio backend to use");
     struct arg_str *force_renderer = arg_str0(NULL, "force-renderer", "<force-renderer>", "Force a renderer to use");
@@ -144,9 +156,8 @@ int main(int argc, char *argv[]) {
                                         "Save a screenshot of frame <frame> (fixed time steps; quits after the last)");
     struct arg_end *end = arg_end(30);
     void *const args[] = {
-        help, vers, listen,           lobby, lobbyarg, connect, force_audio_backend, force_renderer, trace,
-        port, play, play_description, rec,   warp,     speed,   log_level,           trace_channels, snapshot,
-        end};
+        help, vers, listen,           lobby, lobbyarg, connect, relay,     force_audio_backend, force_renderer, trace,
+        port, play, play_description, rec,   warp,     speed,   log_level, trace_channels,      snapshot,       end};
     static_assert(sizeof(args) == sizeof(argtable), "argtable has room for every argument");
     memcpy(argtable, args, sizeof(argtable));
     const char *progname = "openomf";
@@ -187,6 +198,14 @@ int main(int argc, char *argv[]) {
     if(lobbyarg->count > 0) {
         lobbyaddr = omf_strdup(lobbyarg->sval[0]);
     }
+    if(relay->count > 0) {
+#if defined(USE_VNET) && !defined(__EMSCRIPTEN__)
+        relayaddr = omf_strdup(relay->sval[0]);
+#else
+        fprintf(stderr, "--relay: this build has no rooms on a UDP relay\n");
+        goto close;
+#endif
+    }
 
     // Check other flags
     if(connect->count > 0) {
@@ -197,7 +216,8 @@ int main(int argc, char *argv[]) {
             connect_port = port->ival[0] & 0xFFFF;
         }
     } else if(listen->count > 0) {
-        init_flags.net_mode = NET_MODE_SERVER;
+        // With a relay given here, the server is a room on it.
+        init_flags.net_mode = relay->count > 0 ? NET_MODE_ROOM : NET_MODE_SERVER;
         listen_port = 2097;
     } else if(lobby->count > 0) {
         init_flags.net_mode = NET_MODE_LOBBY;
@@ -218,8 +238,9 @@ int main(int argc, char *argv[]) {
                 str_from_c(&init_flags.rec_file_descriptions[i], play_description->filename[i]);
             }
         }
-
-    } else if(rec->count > 0) {
+    }
+    // A network game can be recorded too (each side records the match).
+    if(rec->count > 0 && init_flags.playback == 0) {
         init_flags.record = 1;
         init_flags.rec_files = omf_malloc(1 * sizeof(path));
         path_from_c(&init_flags.rec_files[0], rec->filename[0]);
@@ -340,6 +361,11 @@ int main(int argc, char *argv[]) {
         log_debug("Lobby address overridden to %s", lobbyaddr);
         oldlobbyaddr = settings_get()->net.net_lobby_address;
         settings_get()->net.net_lobby_address = lobbyaddr;
+    }
+    if(relayaddr) {
+        log_debug("Relay overridden to %s", relayaddr);
+        oldrelayaddr = settings_get()->net.net_relay_udp;
+        settings_get()->net.net_relay_udp = relayaddr;
     }
 
     if(trace_file) {

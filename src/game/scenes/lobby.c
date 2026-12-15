@@ -11,6 +11,7 @@
 #include "controller/spec_controller.h"
 
 #include "game/utils/nat.h"
+#include "game/utils/net_vnet.h"
 #include "game/utils/settings.h"
 
 #include "game/gui/gui.h"
@@ -994,6 +995,7 @@ void lobby_tick(scene *scene, int paused) {
             }
             local->client = enet_host_create(&address, 2, 3, 0, 0);
         }
+        net_set_mtu(local->client);
 
         log_info("bound to port %d", address.port);
 

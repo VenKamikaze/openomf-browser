@@ -688,29 +688,17 @@ void net_controller_free(controller *ctrl) {
         SDL_RWclose(data->trace_file);
     }
     controller_clear_hooks(ctrl->gs->menu_ctrl);
-    ENetEvent event;
     if(!data->disconnected) {
         if(data->peer == data->lobby) {
             goto done;
         }
+        // Without waiting for the peer to acknowledge (that blocked for up
+        // to 3 s, and in a browser nothing can arrive while it waits): what
+        // is queued goes out, then the disconnect, once. If it is lost, the
+        // peer times out.
         log_debug("closing connection");
-        enet_peer_disconnect_later(data->peer, 0);
-
-        while(enet_host_service(data->host, &event, 3000) > 0) {
-            switch(event.type) {
-                case ENET_EVENT_TYPE_RECEIVE:
-                    enet_packet_destroy(event.packet);
-                    break;
-                case ENET_EVENT_TYPE_DISCONNECT:
-                    log_debug("got disconnect notice");
-                    event.peer->data = NULL;
-                    // peer has acknowledged the disconnect
-                    goto done;
-                    break;
-                default:
-                    break;
-            }
-        }
+        enet_host_flush(data->host);
+        enet_peer_disconnect_now(data->peer, 0);
     }
 done:
     if(data->host && !data->lobby) {

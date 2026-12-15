@@ -121,6 +121,10 @@ typedef struct {
     char *net_lobby_address;
     char *trace_file;
     char *net_username;
+    char *net_relay_udp;      // native: the vnet relay's UDP "host:port" (rooms)
+    char *net_relay;          // browser: the relay's WebSocket URL
+    char *net_relay_wt;       // browser: the relay's WebTransport URL
+    char *net_relay_certhash; // browser: SHA-256 of a self-signed WebTransport certificate
     int net_connect_port;
     int net_listen_port_start;
     int net_listen_port_end;
