@@ -7,6 +7,7 @@
 #include "game/utils/net_vnet.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "game/utils/settings.h"
@@ -58,9 +59,19 @@ static const char *relay_udp(void) {
 }
 #endif
 
+#ifdef __EMSCRIPTEN__
+// The page's relay (web/page.js, from config.js), in the environment: the
+// game has no setting for it, so neither a saved file nor a command line can
+// point a player at another relay.
+static const char *page_relay(const char *name) {
+    const char *v = getenv(name);
+    return empty(v) ? NULL : v;
+}
+#endif
+
 bool net_room_relay_configured(void) {
 #ifdef __EMSCRIPTEN__
-    return !empty(settings_get()->net.net_relay) || !empty(settings_get()->net.net_relay_wt);
+    return page_relay("OMF_NET_RELAY") || page_relay("OMF_NET_RELAY_WT");
 #else
     return !empty(relay_udp());
 #endif
@@ -69,6 +80,10 @@ bool net_room_relay_configured(void) {
 #ifndef USE_VNET
 
 bool net_room_supported(void) {
+    return false;
+}
+
+bool net_room_active(void) {
     return false;
 }
 
@@ -117,6 +132,8 @@ void net_set_mtu(ENetHost *host) {
 #include <enet_vnet.h>
 #include <vnet.h>
 
+#include "platform/web.h"
+
 // Released rooms still used by an ENet host (a match under way).
 #define MAX_RELEASED 4
 
@@ -126,6 +143,41 @@ static vnet *released[MAX_RELEASED];
 
 bool net_room_supported(void) {
     return true;
+}
+
+bool net_room_active(void) {
+    for(int i = 0; i < MAX_RELEASED; i++) {
+        if(released[i]) {
+            return true;
+        }
+    }
+    return room != NULL;
+}
+
+// Tells the page (web/page.js) about the room when its status changed:
+// JSON for Module.omfNet, and the code once a hosted room is ready.
+static void publish(void) {
+#ifdef __EMSCRIPTEN__
+    static const char *names[] = {"off", "connecting", "ready", "failed"};
+    static char last[512];
+    char json[512], err[sizeof(status.error_text)];
+    size_t n = 0;
+    // Our own sentences, but keep the JSON valid whatever they hold.
+    for(const char *p = status.error_text; *p && n + 1 < sizeof(err); p++) {
+        err[n++] = (*p == '"' || *p == '\\' || (unsigned char)*p < ' ') ? ' ' : *p;
+    }
+    err[n] = '\0';
+    snprintf(json, sizeof(json),
+             "{\"state\":\"%s\",\"hosting\":%s,\"code\":\"%s\",\"transport\":\"%s\",\"rttMs\":%d,"
+             "\"maxMembers\":%d,\"error\":%d,\"errorText\":\"%s\"}",
+             names[status.state], status.hosting ? "true" : "false", status.code, status.transport, status.relay_rtt_ms,
+             status.max_members, status.error, err);
+    if(strcmp(json, last) != 0) {
+        bool announce = status.hosting && status.state == NET_ROOM_READY && strstr(last, "\"ready\"") == NULL;
+        snprintf(last, sizeof(last), "%s", json);
+        web_net_status(json, announce ? status.code : NULL);
+    }
+#endif
 }
 
 void net_set_mtu(ENetHost *host) {
@@ -165,6 +217,7 @@ static void fail(int err, const char *text) {
     status.error = err;
     snprintf(status.error_text, sizeof(status.error_text), "%s", text);
     log_warn("room: %s", text);
+    publish();
 }
 
 // The failure of a room as a sentence for the player.
@@ -251,11 +304,14 @@ bool net_room_open(const char *code) {
     cfg.log = vnet_log;
     cfg.max_sockets = 4;
 #ifdef __EMSCRIPTEN__
-    const settings_network *net = &settings_get()->net;
+    // WebTransport first (relay_wt, or derived from a wss:// relay), else the
+    // WebSocket. The wake lets a hidden tab run the game from the relay's
+    // events (platform/web.c).
     cfg.backend = VNET_BACKEND_RELAY_AUTO;
-    cfg.relay = empty(net->net_relay) ? NULL : net->net_relay;
-    cfg.relay_wt = empty(net->net_relay_wt) ? NULL : net->net_relay_wt;
-    cfg.relay_cert_sha256 = empty(net->net_relay_certhash) ? NULL : net->net_relay_certhash;
+    cfg.relay = page_relay("OMF_NET_RELAY");
+    cfg.relay_wt = page_relay("OMF_NET_RELAY_WT");
+    cfg.relay_cert_sha256 = page_relay("OMF_NET_RELAY_CERTHASH");
+    cfg.wake = web_wake;
 #else
     // A host name is looked up inside vnet_create (it blocks like the
     // game's other lookups, enet_address_set_host).
@@ -270,6 +326,7 @@ bool net_room_open(const char *code) {
         return false;
     }
     status.state = NET_ROOM_CONNECTING;
+    publish();
     if(code) {
         log_info("room: joining %s", code);
     } else {
@@ -307,6 +364,7 @@ void net_room_release(void) {
     if(status.state != NET_ROOM_FAILED) {
         reset_status();
     }
+    publish();
 }
 
 void net_room_tick(void) {
@@ -340,6 +398,7 @@ void net_room_tick(void) {
         describe(info.error, status.state == NET_ROOM_READY, text, sizeof(text));
         fail(info.error, text);
     }
+    publish();
 }
 
 void net_room_shutdown(void) {

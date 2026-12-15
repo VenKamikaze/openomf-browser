@@ -11,8 +11,15 @@
 //                game, so a reload makes no request for it. url is relative to the page (a full URL only if that site
 //                sends CORS headers). size and sha256 must be the pinned ones of scripts/fetch-assets.sh.
 //
-//   relay        The vnet relay for online play (doc/browser-port/PLAN.md, D9), as its WebSocket URL. '' (the default):
-//                no online play is offered. Online play comes with a later chunk (C5); this setting is read from then on.
+//   relay        The vnet relay for online play (doc/browser-port/PLAN.md, D9), as its WebSocket URL: wss://HOST/vnet
+//                behind TLS (the game then also tries WebTransport at https://HOST/vnet first and falls back to the
+//                WebSocket), or ws://HOST:PORT/vnet. The scheme in lower case, at most 255 characters. '' (the default):
+//                no online play is offered (START SERVER and CONNECT in the game then say so).
+//                When this names a relay, nothing in the page address can change it, not even with ?test=1 (relay=,
+//                relay_wt= and relay_cert= are then ignored), and the game has no setting for it. A page whose
+//                config.js names none takes relay= only with ?test=1 and only when served from this machine.
+//                With a relay, START SERVER in the game's NETWORK PLAY menu makes a room: the panel under the picture
+//                shows its code and an invite link (?room=CODE), which joins the room after the click to start.
 //
 //   testMode     false (the default, and what a public site must keep). With true, a link with ?test=1 turns on the
 //                page's test hooks on any host, among them args=, which hands the visitor's game any command line. With

@@ -142,6 +142,21 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--focus); outline
 #help { margin: 4px 0 0; color: var(--muted); font-size: .9rem; }
 #help[hidden], #fullscreen[hidden] { display: none; }
 
+/* The online room (C5; its full design is C6): its state, the code and the invite link. */
+#net {
+  width: min(100%, calc((100vh - 150px) * 4 / 3));
+  margin-top: 4px;
+  padding: 6px 12px;
+  background: var(--steel-1);
+  border: 1px solid var(--steel-3);
+  border-left: 3px solid var(--red);
+}
+#net[hidden], #netinvite[hidden] { display: none; }
+#net p { margin: .2em 0; }
+#netstatus.error { color: var(--red-hot); }
+#netstatus .code { font: 700 1.2rem monospace; letter-spacing: .2em; color: var(--focus); }
+#netcopy { margin: 0 0 0 8px; padding: 2px 10px; }
+
 #testinfo { color: var(--muted); font: 12px monospace; }
 
 footer {

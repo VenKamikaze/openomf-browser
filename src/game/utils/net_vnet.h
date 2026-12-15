@@ -48,8 +48,14 @@ typedef struct {
 // Whether this build has rooms at all (USE_VNET).
 bool net_room_supported(void);
 
-// Whether a relay is set (net_relay_udp natively, net_relay in the browser).
+// Whether a relay is set (net_relay_udp natively; in the browser, the page's
+// relay from config.js, in the environment: OMF_NET_RELAY, OMF_NET_RELAY_WT,
+// OMF_NET_RELAY_CERTHASH).
 bool net_room_relay_configured(void);
+
+// Whether a room is open, or a released one still carries an ENet host: a
+// network game is under way (a hidden browser tab keeps running it).
+bool net_room_active(void);
 
 // Uses host:port as the relay instead of net_relay_udp for this run, without
 // changing the settings (--relay). NULL or "" goes back to the setting.

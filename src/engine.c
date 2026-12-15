@@ -10,6 +10,7 @@
 #include "game/utils/net_vnet.h"
 #include "game/utils/settings.h"
 #include "platform/time.h"
+#include "platform/web.h"
 #include "resources/languages.h"
 #include "resources/modmanager.h"
 #include "resources/resource_files.h"
@@ -507,8 +508,9 @@ static bool engine_frame(engine_loop *l) {
     } while(tick_limit-- && (has_dynamic || has_static));
 
     // Do the actual video rendering jobs
-    // (--snapshot draws every frame, so that a hidden window cannot skip one)
-    if(enable_screen_updates || l->init_flags->snapshot_count > 0) {
+    // (--snapshot draws every frame, so that a hidden window cannot skip one;
+    // a hidden tab's passes draw nothing: platform/web.c)
+    if((enable_screen_updates || l->init_flags->snapshot_count > 0) && !web_hidden_pass()) {
         video_render_prepare(game_state_get_framebuffer_options(l->gs));
         game_state_render(l->gs);
         if(l->gs->debugger_render) {
@@ -549,19 +551,41 @@ void engine_run(const engine_init_flags *init_flags) {
 #ifdef __EMSCRIPTEN__
 static engine_loop browser_loop;
 static void (*browser_loop_done)(void);
+static bool browser_loop_ended;
 
 static void engine_browser_frame(void *arg) {
     engine_loop *l = arg;
+    if(browser_loop_ended) {
+        return;
+    }
     if(!engine_frame(l)) {
+        browser_loop_ended = true;
         emscripten_cancel_main_loop();
         engine_loop_end(l);
         browser_loop_done();
     }
 }
 
+#ifndef OMF_WASM_HEADLESS
+// A pass of a hidden tab (platform/web.c): one frame that draws nothing, if a
+// network game is under way. 1 if it ran.
+EMSCRIPTEN_KEEPALIVE int engine_web_hidden_pass(void) {
+    if(browser_loop_ended || !browser_loop.game_started || !web_net_game(net_room_active())) {
+        return 0;
+    }
+    web_set_hidden_pass(true);
+    engine_browser_frame(&browser_loop);
+    web_set_hidden_pass(false);
+    return 1;
+}
+#endif
+
 void engine_run_browser(const engine_init_flags *init_flags, void (*done)(void)) {
     browser_loop_done = done;
     engine_loop_begin(&browser_loop, init_flags);
+#ifndef OMF_WASM_HEADLESS
+    web_init();
+#endif
     // One frame per animation frame. This does not return: main() ends here
     // and the frames run from the browser's event loop. --snapshot frames do
     // not depend on the clock: run them as fast as they go.

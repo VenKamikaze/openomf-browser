@@ -608,7 +608,7 @@ elseif(EMSCRIPTEN)
     # The page, copied next to the game. A deployed site edits its own copy
     # of config.js, not this one, which a build overwrites whenever
     # web/config.js has changed.
-    set(OMF_PAGE_FILES index.html page.css config.js data.js page.js)
+    set(OMF_PAGE_FILES index.html page.css config.js data.js page.js ticker.js)
     set(OMF_PAGE_OUTPUTS "")
     foreach(page_file ${OMF_PAGE_FILES})
         add_custom_command(
