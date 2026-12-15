@@ -1,0 +1,9 @@
+{
+  "name": "openomf-browser-tests",
+  "private": true,
+  "description": "The browser and deployment tests of the OpenOMF browser port (doc/browser-port/building.md). Install with `npm ci` in this directory; Playwright's Chromium comes from PLAYWRIGHT_BROWSERS_PATH or `npx playwright install chromium`.",
+  "license": "MIT",
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
+}

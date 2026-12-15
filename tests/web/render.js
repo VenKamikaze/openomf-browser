@@ -26,7 +26,7 @@
 //   - no page errors, console errors (WebGL's warnings included) or dialogs.
 //
 //   NATIVE_BUILD=DIR node tests/web/render.js     (after scripts/build-wasm.sh; DIR is a native build, default
-//                                                  build-native; WASM_DIR=DIR tests another browser build)
+//                                                  build/, scripts/build-native.sh; WASM_DIR=DIR tests another browser build)
 //   SHOTS_DIR=DIR keeps every picture (browser-*.png, native-*.png).
 //
 // Uses the Playwright and Chromium installed on this machine (never run `playwright install`).
@@ -40,7 +40,7 @@ const { serve, SITE, repo } = require('../tools/serve.js');
 const { decode } = require('../tools/png.js');
 
 const BUILD = process.env.WASM_DIR ? path.resolve(process.env.WASM_DIR) : SITE;
-const NATIVE = path.resolve(process.env.NATIVE_BUILD || path.join(repo, 'build-native'));
+const NATIVE = path.resolve(process.env.NATIVE_BUILD || path.join(repo, 'build'));
 const SHOTS = process.env.SHOTS_DIR || '';
 const REC = path.join(repo, 'testing', 'recs', 'crystal-shirro.rec');
 const W = 640, H = 480;

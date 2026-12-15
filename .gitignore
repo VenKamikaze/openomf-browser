@@ -32,3 +32,7 @@ test.rec
 build-deps/
 build-web/
 build-headless/
+# native builds (scripts/build-native.sh) and the tests' packages (tests/package.json)
+build-release/
+build-novnet/
+tests/node_modules/

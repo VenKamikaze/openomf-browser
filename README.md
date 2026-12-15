@@ -15,6 +15,24 @@ Windows, BSD to name a few).
 For more detailed information about the project, please see
 [http://www.openomf.org/](http://www.openomf.org).
 
+Browser port and online play (this fork)
+----------------------------------------
+
+This fork also runs in a web browser (Emscripten, WebAssembly) and plays
+online through a [vnet](ext/vnet/README.md) relay: a browser tab hosts a
+room, and other browsers and the native game join it with a six-character
+room code or an invite link. The native build of this fork plays over vnet
+too, so browser and native players fight each other. Nothing is hardcoded:
+the site's `config.js` names the relay, and the native game's
+`net_relay_udp` (or `--relay`); both are empty by default. Start at
+[doc/browser-port/README.md](doc/browser-port/README.md):
+
+* [Building and testing](doc/browser-port/building.md)
+* [Deploying the site and the relay](doc/browser-port/deploy.md)
+* [Playing online](doc/browser-port/playing-online.md)
+* [The game data the site serves](doc/browser-port/data-hosting.md)
+* [How the port works](doc/browser-port/code-facts.md)
+
 Installation
 ------------
 
