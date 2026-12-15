@@ -109,6 +109,15 @@ while [ $SECONDS -lt $end ]; do
 		t_key "$host_x" Return; sleep 0.3
 	done
 done
+# No verdict: keep what shows why (the screens, the logs).
+if ! grep -q "Match over" "$t_tmp/host.log" "$t_tmp/join.log" 2>/dev/null && command -v import > /dev/null; then
+	for side in host join; do
+		eval "d=\$display_$side"
+		DISPLAY="$d" import -window root "$t_tmp/$side-stuck.png" 2>/dev/null
+	done
+	T_KEEP=1
+	echo "no match end: screens in $t_tmp/*-stuck.png" >&2
+fi
 # The other side's verdict comes a moment later.
 for side in $outcome_sides; do t_wait_for "$t_tmp/$side.log" "Match over" 20; done
 
