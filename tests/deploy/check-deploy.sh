@@ -465,7 +465,7 @@ nargs="$(sed -e 's#^\./openomf ##' -e "s#game\.example\.org:7777#127.0.0.1:$rela
 # ---- 8. the pages: host, join by the invite link, fight; a native player joins ---------------------------------------
 t_note "browser: host and join through the deployed site"
 via="Over WebSocket"; [ "$tls" = 1 ] && via="Over WebTransport"
-SITE="$(site_url game.example.org)" SPKI="${spki:-}" EXPECT_VIA="$via" NATIVE_DIR="$work/native/$native_name" NATIVE_ARGS="$nargs" \
+RELAY_STATS="http://127.0.0.1:$relay_stats/stats" SITE="$(site_url game.example.org)" SPKI="${spki:-}" EXPECT_VIA="$via" NATIVE_DIR="$work/native/$native_name" NATIVE_ARGS="$nargs" \
 	node "$root/tests/deploy/deploy.js" > "$work/deploy-js.out" 2>&1 < /dev/null
 rc=$?
 cat "$work/deploy-js.out"
@@ -477,9 +477,11 @@ t_check "the relay saw rooms made, and every one closed again (its log, -v: \"ro
 		for i in $(seq 1 150); do [ "$(grep -Ec "room [A-Z0-9]{6} closed" "$1")" -ge "$(grep -Ec "room [A-Z0-9]{6} created" "$1")" ] && exit 0; sleep 0.2; done
 		exit 1' _ "$relay_log"
 stats="$(curl -s --noproxy '*' "http://127.0.0.1:$relay_stats/stats")"
-t_check "the relay forwarded the games' data and dropped nothing (/stats: data_forwarded > 0; rate_limited, ws_queue_drops, wt_datagram_drops and wt_rx_queue_drops 0)" \
-	node -e 'const s = JSON.parse(process.argv[1]); process.exit(s.data_forwarded > 0 && s.rate_limited === 0 && s.ws_queue_drops === 0 && s.wt_datagram_drops === 0 && s.wt_rx_queue_drops === 0 ? 0 : 1)' "$stats"
-echo "    /stats: $stats" | cut -c1-400
+# (the drops during the fight are deploy.js's check; after the pages closed, datagrams still on their way to them may
+# count as WebTransport drops, so only the limits and the WebSocket queues are checked here)
+t_check "the relay forwarded the games' data and refused nothing by its limits over the whole run (/stats: data_forwarded > 0; rate_limited and ws_queue_drops 0)" \
+	node -e 'const s = JSON.parse(process.argv[1]); process.exit(s.data_forwarded > 0 && s.rate_limited === 0 && s.ws_queue_drops === 0 ? 0 : 1)' "$stats"
+node -e 'const s = JSON.parse(process.argv[1]); console.log("    /stats: " + Object.keys(s).filter((k) => /drop|rate_limited|forwarded|refused|rooms_|sessions_/.test(k)).map((k) => k + "=" + s[k]).join(" "))' "$stats"
 t_check "the relay's WebSocket and WebTransport counts returned to zero after the pages closed" bash -c 'for i in $(seq 1 100); do curl -s --noproxy "*" "http://127.0.0.1:$1/stats" | grep -q "\"websockets\":0,\"webtransports\":0" && exit 0; sleep 0.2; done; exit 1' _ "$relay_stats"
 if [ -n "$errlog" ]; then
 	case "$server" in

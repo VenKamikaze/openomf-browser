@@ -776,8 +776,10 @@ not installed is a SKIP, not a PASS):
   test port filled in, from a fresh home directory with no `OPENOMF_*` variable) against a third page's room: the
   native game finds its resources beside itself, enters the room, connects to the page's game, both sides become
   ready, and the page shows the ping to it;
-- afterwards: the relay's log and `/stats` (data forwarded, nothing rate-limited or dropped, every WebSocket and
-  WebTransport session closed), the web server's error log, and that nothing the test started is left running.
+- right after the fight, with both pages open: the relay's `/stats` (data forwarded, nothing rate-limited, no
+  WebSocket or WebTransport datagram dropped);
+- afterwards: the relay's log (every room it made closed again) and `/stats` (nothing refused by its limits, every
+  WebSocket and WebTransport session closed), the web server's error log, and that nothing the test started is left running.
 
 Not checked, and the reason: a real domain and a real certificate from a CA (so automatic TLS, certbot and its
 renewal hooks, the relay's certificate copy), systemd itself (the unit's flags are run by hand and its lines are only

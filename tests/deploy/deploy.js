@@ -29,6 +29,11 @@ const SITE = process.env.SITE;
 const SPKI = process.env.SPKI || '';
 const EXPECT_VIA = process.env.EXPECT_VIA || 'Over WebSocket';
 const NATIVE_DIR = process.env.NATIVE_DIR || '';
+// RELAY_STATS=http://127.0.0.1:PORT/stats: the relay's counters, read right after the fight
+const RELAY_STATS = process.env.RELAY_STATS || '';
+async function statsNow() {
+  try { return await (await fetch(RELAY_STATS)).json(); } catch (e) { return null; }
+}
 const NATIVE_ARGS = process.env.NATIVE_ARGS ? JSON.parse(process.env.NATIVE_ARGS) : null;
 if (!SITE) { console.error('SITE is not set (tests/deploy/check-deploy.sh does)'); process.exit(2); }
 const siteUrl = new URL(SITE);
@@ -207,6 +212,15 @@ async function main() {
       check(p.via === EXPECT_VIA, `${m.name}: the transport is "${EXPECT_VIA}"`, p.via);
       check(m.sockets.length === 0 || relaySockets(m), `${m.name}: every WebSocket went to the relay named in config.js (${m.sockets.length || 'none: WebTransport'})`, m.sockets.join(' '));
       check(!m.sockets.some((u) => /evil/.test(u)), `${m.name}: relay= in the address opened no connection`);
+    }
+    // the relay dropped nothing while the two played (read now, with both pages open: once a page closes, datagrams
+    // still on their way to it may be counted as drops, which says nothing about the game)
+    if (RELAY_STATS) {
+      const st = await statsNow();
+      const dropped = ['rate_limited', 'ws_queue_drops', 'wt_datagram_drops', 'wt_rx_queue_drops'].filter((k) => st && st[k] !== 0);
+      check(!!st && st.data_forwarded > 0 && dropped.length === 0,
+        `the relay forwarded the fight's data and dropped none of it (data_forwarded ${st && st.data_forwarded}; rate_limited, ws_queue_drops, wt_datagram_drops, wt_rx_queue_drops 0)`,
+        dropped.map((k) => k + '=' + st[k]).join(' '));
     }
     await join.close();
     all.splice(all.indexOf(join), 1);

@@ -544,8 +544,9 @@ Status: **revision 2 (14 Dec 2026); C1 to C7 done (see their implementation note
       - a room is hosted and joined through the invite link, and both sides pick a pilot and a robot;
       - the ping is checked, and its transport: WebTransport behind TLS, WebSocket for the static server;
       - the packaged native game, from a fresh home directory, joins a third page's room and reaches "network peer is ready".
-    - Afterwards: the relay's `/stats`, the server's error log, and leftover processes.
-    - **Results (15 Dec 2026):** static, Apache, nginx and Caddy all pass (44 of 44 browser checks each).
+    - Right after the fight, with both pages open: the relay's `/stats` must show data forwarded and no drops (`rate_limited`, `ws_queue_drops`, `wt_datagram_drops`, `wt_rx_queue_drops`). Read later, once the pages have closed, the WebTransport counters sometimes counted datagrams still on their way to a closed page.
+    - Behind the proxy, a forged `X-Forwarded-For` must not reach the relay: 33 WebSockets with 33 forged addresses, and the 33rd is over the relay's per-address cap of pending WebSockets. A negative control, the relay reached directly with `-trust-forwarded-for`, answers 101 to all 33.
+    - Afterwards: the relay's log (every room closed again), its limits over the whole run, the server's error log, and leftover processes.
   - **Found by the deployment test:**
     - Caddy 2.6's `encode` does not compress `application/wasm` or `application/octet-stream` by default, so the guide's Caddyfile now has a `match` list.
     - Caddy's HTTP→HTTPS redirect always names port 443. That is right on a real server; the test accepts it.
