@@ -415,7 +415,10 @@ if [ "$tls" = 1 ]; then
 	code="$(hc -o "$work/listing.out" -w '%{http_code}' "${base}fonts/")"
 	t_check "no directory listing: /fonts/ (a directory without an index) answers $code, not a listing" bash -c '{ [ "$1" = 403 ] || [ "$1" = 404 ]; } && ! grep -qiE "index of|chakra-petch" "$2"' _ "$code" "$work/listing.out"
 	R_http="$(curl -s --noproxy "*" -o /dev/null -D - -H 'Host: game.example.org' "http://127.0.0.1:$http_port/index.html?x=1" | tr -d '\r')"
-	t_check "the plain port redirects to https (30x, Location with the page's host name and path)" bash -c 'grep -Eq "^HTTP/1.1 30[18]" <<<"$1" && grep -qi "^location: https://game.example.org:$2/index.html?x=1" <<<"$1"' _ "$R_http" "$site_port"
+	# Caddy's automatic redirect always names the standard port (443), whatever https_port says: right on a real
+	# server, so here it may leave the test's port out
+	rport=":$site_port"; [ "$server" = caddy ] && rport="(:$site_port)?"
+	t_check "the plain port redirects to https (30x, Location with the page's host name and path)" bash -c 'grep -Eq "^HTTP/1.1 30[18]" <<<"$1" && grep -Eqi "^location: https://game\.example\.org$2/index\.html\?x=1" <<<"$1"' _ "$R_http" "$rport"
 	if [ "$server" != caddy ]; then	# Caddy redirects only names it serves, and gets its certificates itself
 		R_evil="$(curl -s --noproxy "*" -o /dev/null -D - -H 'Host: evil.example.net' "http://127.0.0.1:$http_port/p" | tr -d '\r')"
 		t_check "the redirect ignores a foreign Host header (it goes to the page's own host name)" grep -qi "^location: https://game.example.org:$site_port/p" <<<"$R_evil"

@@ -158,7 +158,8 @@ a site. `tests/deploy/check-deploy.sh --server static` serves the package with e
 ### Caddy (TLS and certificates included)
 
 `/etc/caddy/Caddyfile`; Caddy gets and renews the certificate by itself, serves `.wasm` as `application/wasm`, and
-forwards `/vnet`. The first block turns **HTTP/3 off**: Caddy 2.6 and later serve HTTP/3 on UDP 443 by default, which
+forwards `/vnet`. The `match` list is needed: Caddy's default list of types to compress leaves out `application/wasm`
+and `application/octet-stream` (the game and `openomf.data`). The first block turns **HTTP/3 off**: Caddy 2.6 and later serve HTTP/3 on UDP 443 by default, which
 is the port the relay's WebTransport needs on the same address (a relay started with `-wt :443` then fails with
 "address already in use", and the unit's `Restart=on-failure` loops). Leave that block out if the relay has no `-wt`
 or its own address (see [WebTransport](#webtransport-optional)); browsers lose nothing by the page coming over HTTP/2:
@@ -173,7 +174,15 @@ or its own address (see [WebTransport](#webtransport-optional)); browsers lose n
 
 game.example.org {
     root * /var/www/openomf
-    encode zstd gzip
+    encode zstd gzip {
+        match {
+            header Content-Type text/*
+            header Content-Type application/javascript*
+            header Content-Type application/wasm*
+            header Content-Type application/octet-stream*
+            header Content-Type image/svg+xml*
+        }
+    }
     header Cache-Control "no-cache"
     reverse_proxy /vnet 127.0.0.1:8080
     file_server

@@ -595,6 +595,12 @@ Each commit was verified with a native Debug build (GCC, `-Werror`) and `openomf
 - `rgba.frag`'s rounding of the remap channel (C2): `int(texel.g * 255.0 + 0.5)` instead of a truncation that is off by one on drivers that convert unorm16 by a reciprocal multiply. `palette.frag`'s explicit clamp is only needed for float targets, so it is port-only unless upstream wants it.
 - `main()`'s cleanup as `main_close(stage)` and the `engine_frame` split (C2): only if upstream wants a browser build; on their own they change nothing natively.
 - The libm determinism issues in D12: report them as issues, not patches.
+- From C7 (seen while testing the packaged Release build; not changed in the port):
+  - `openomf --version` and `--help` exit with status 1 (`main.c`), so a script cannot tell them from a failure.
+  - `log.c`'s `drop_log()` ignores its `threshold` argument and compares with the global level, so a target's own level
+    (`log_add_file(..., LOG_INFO)`) never applies: with `--log-level DEBUG` the log file gets the debug lines too.
+  - `resource_path_init()` logs the config, state and resource paths before `main()` opens the log file, and a Release
+    build has no other log target, so its `openomf.log` never says where the game looked for its files.
 - From C3: the index buffer instead of `glMultiDrawArrays` (GL ES and WebGL have no multidraw; native output identical); `--snapshot` with the fixed seeds as a rendering-test aid; and the `texture_size` uniform that `none.frag` and `bilinear.frag` do not use, which makes `bind_uniform_2f` log an error at every start.
 
 ## 8. Open questions
