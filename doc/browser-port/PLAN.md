@@ -6,7 +6,7 @@ Status: **revision 2 (14 Dec 2026); C1 to C7 done (see their implementation note
 
 | What | Where / pin |
 |---|---|
-| OpenOMF fork | this repo. Port work on `claude/nifty-albattani-f166j0`, based on upstream `master` at `740e7f7` (merge of omf2097/openomf#1560) |
+| OpenOMF fork | this repo. Port work on `claude/nifty-albattani-f166j0`, based on upstream `master` at `740e7f7` (merge of omf2097/openomf#1560). After C7 everything is merged into **`claudeai`** (the user's request, 15 Dec 2026), the branch the docs tell people to clone. |
 | Upstream-able fixes | branch `claude/upstream-portability-fixes`, off `master`, 4 commits (section 7). Merged into the port branch in C1. |
 | vnet | git submodule `ext/vnet` of `https://github.com/VenKamikaze/vnet.git` at tag `v0.5.0` (commit `8572c74`). No vnet changes are needed for this plan (D9). |
 | ENet | git submodule `ext/enet` of `https://github.com/lsalzman/enet.git` at tag `v1.3.18` (commit `2662c0de09e36f2a2030ccc2c528a3e4c9e8138a`), the release vcpkg and the distributions ship. MIT. |
