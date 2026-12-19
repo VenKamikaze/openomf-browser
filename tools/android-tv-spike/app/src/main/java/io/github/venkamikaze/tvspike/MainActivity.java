@@ -82,6 +82,8 @@ public class MainActivity extends Activity {
 
     // The stick and hat state the remap last turned into arrow keys: -1, 0 or +1 per axis.
     private int stickX, stickY;
+    // the same for moving the focus on our pages
+    private int navX, navY;
     private long lastMotionLog;
     private final Map<String, Float> lastAxes = new HashMap<>();
 
@@ -189,10 +191,16 @@ public class MainActivity extends Activity {
 
         if (code == KeyEvent.KEYCODE_BACK) { return handleBack(e); }
 
-        if (onLauncher()) {
-            // the gamepad's A selects on the launcher whatever the remap says (DPAD_CENTER is Enter in a WebView)
-            if (code == KeyEvent.KEYCODE_BUTTON_A) {
-                return inject(e, KeyEvent.KEYCODE_DPAD_CENTER, 0, 0, "native");
+        if (!inGame()) {
+            // Our own pages: the activity moves the focus itself (window.spikeNav in spike.js), so that the remote and
+            // a gamepad work there whatever the WebView makes of their keys. B is Back here. The event still goes to
+            // the WebView afterwards, so that the diagnostics see what the WebView does by itself.
+            if (code == KeyEvent.KEYCODE_BUTTON_B) { return handleBack(e); }
+            String nav = navFor(code);
+            boolean fallback = (e.getFlags() & KeyEvent.FLAG_FALLBACK) != 0; // the original key moved already
+            if (nav != null && !fallback && e.getAction() == KeyEvent.ACTION_DOWN
+                    && (e.getRepeatCount() == 0 || !"select".equals(nav))) {
+                nav(nav);
             }
             return super.dispatchKeyEvent(e);
         }
@@ -204,13 +212,40 @@ public class MainActivity extends Activity {
         return super.dispatchKeyEvent(e);
     }
 
+    private static String navFor(int code) {
+        switch (code) {
+            case KeyEvent.KEYCODE_DPAD_UP: return "up";
+            case KeyEvent.KEYCODE_DPAD_DOWN: return "down";
+            case KeyEvent.KEYCODE_DPAD_LEFT: return "left";
+            case KeyEvent.KEYCODE_DPAD_RIGHT: return "right";
+            case KeyEvent.KEYCODE_DPAD_CENTER: case KeyEvent.KEYCODE_ENTER: case KeyEvent.KEYCODE_NUMPAD_ENTER:
+            case KeyEvent.KEYCODE_BUTTON_A: case KeyEvent.KEYCODE_BUTTON_SELECT: return "select";
+            default: return null;
+        }
+    }
+
+    private void nav(String what) {
+        Log.i(TAG, "nav " + what);
+        web.evaluateJavascript("window.spikeNav&&window.spikeNav(" + JSONObject.quote(what) + ")", null);
+    }
+
+    // To the launcher; from the diagnostics page, after it has saved its report.
+    private void toLauncher() {
+        if (onDiag()) {
+            web.evaluateJavascript("window.spikeSave?window.spikeSave('saved on leaving the page'):''",
+                    v -> web.loadUrl(LAUNCHER));
+        } else {
+            web.loadUrl(LAUNCHER);
+        }
+    }
+
     private boolean handleBack(KeyEvent e) {
         if (e.getAction() == KeyEvent.ACTION_DOWN) {
             if (e.getRepeatCount() == 0) { backDownAt = e.getDownTime(); backHoldFired = false; }
             if (!backHoldFired && e.getEventTime() - backDownAt >= BACK_HOLD_MS) {
                 backHoldFired = true;
                 Log.i(TAG, "Back held: to the launcher");
-                web.loadUrl(LAUNCHER);
+                toLauncher();
             }
             return true;
         }
@@ -218,14 +253,14 @@ public class MainActivity extends Activity {
             boolean wasHold = backHoldFired || (backDownAt >= 0 && e.getEventTime() - backDownAt >= BACK_HOLD_MS);
             backDownAt = -1;
             if (wasHold) {
-                if (!backHoldFired) { web.loadUrl(LAUNCHER); }
+                if (!backHoldFired) { toLauncher(); }
                 backHoldFired = false;
                 return true;
             }
             if (onLauncher()) {
                 finish();
             } else if (onDiag()) {
-                web.loadUrl(LAUNCHER);
+                toLauncher();
             } else {
                 // Escape in the game (its menus' "back"): down and up now, by the remap's way, or native when it is off
                 String how = "js".equals(remapMode()) ? "js" : "native";
@@ -302,6 +337,16 @@ public class MainActivity extends Activity {
         boolean joystick = (e.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
                 && e.getAction() == MotionEvent.ACTION_MOVE;
         if (joystick) { logMotion(e); }
+        if (joystick && !inGame()) {
+            // a pad's D-pad (often a hat, as on a DualShock 4) and left stick move the focus on our pages; the event
+            // still goes on to the WebView (its Gamepad API)
+            float x = e.getAxisValue(MotionEvent.AXIS_X), y = e.getAxisValue(MotionEvent.AXIS_Y);
+            float hx = e.getAxisValue(MotionEvent.AXIS_HAT_X), hy = e.getAxisValue(MotionEvent.AXIS_HAT_Y);
+            int nx = dir(Math.abs(hx) > Math.abs(x) ? hx : x), ny = dir(Math.abs(hy) > Math.abs(y) ? hy : y);
+            if (nx != navX) { if (nx != 0) { nav(nx < 0 ? "left" : "right"); } navX = nx; }
+            if (ny != navY) { if (ny != 0) { nav(ny < 0 ? "up" : "down"); } navY = ny; }
+            return super.dispatchGenericMotionEvent(e);
+        }
         if (joystick && inGame()) {
             if (!"off".equals(remapMode())) {
                 float x = e.getAxisValue(MotionEvent.AXIS_X), y = e.getAxisValue(MotionEvent.AXIS_Y);
@@ -375,8 +420,13 @@ public class MainActivity extends Activity {
         @Override
         public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
             currentUrl = url != null ? url : "";
-            stickX = stickY = 0;
+            stickX = stickY = navX = navY = 0;
             Log.i(TAG, "page " + currentUrl);
+        }
+
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            if (customView == null) { web.requestFocus(); } // keys reach the page even if nothing had the focus
         }
 
         @Override
@@ -550,7 +600,13 @@ public class MainActivity extends Activity {
         public void exit() { if (ours()) { runOnUiThread(MainActivity.this::finish); } }
 
         @JavascriptInterface
-        public String saveReport(String json) {
+        public String saveReport(String json) { return writeReport(json, true); }
+
+        // the diagnostics page's saves every few seconds: to the file, not to logcat
+        @JavascriptInterface
+        public String saveReportQuietly(String json) { return writeReport(json, false); }
+
+        private String writeReport(String json, boolean toLog) {
             if (!ours()) { return ""; }
             File dir = getExternalFilesDir(null);
             if (dir == null) { dir = getFilesDir(); }
@@ -561,6 +617,7 @@ public class MainActivity extends Activity {
                 Log.e(TAG, "report not saved: " + ex);
                 return "";
             }
+            if (!toLog) { return f.getAbsolutePath(); }
             Log.i(TAG, "report saved to " + f.getAbsolutePath() + " (" + json.length() + " chars)");
             for (int i = 0; i < json.length(); i += 3000) {
                 Log.i(TAG, "report[" + (i / 3000) + "] " + json.substring(i, Math.min(json.length(), i + 3000)));

@@ -66,11 +66,13 @@ Keep a log running on the computer the whole time:
 adb logcat -s TvSpike:V chromium:V | tee spike-logcat.txt
 ```
 
-1. **Diagnostics.** Choose "Run the diagnostics" and wait about 10 s for the checks and the frame-rate test. Then:
+1. **Diagnostics.** Choose "Run the diagnostics" and wait about 10 s for the checks and the frame-rate test. Left and
+   Right go through the buttons at the top, Up and Down scroll the results. Then:
    - Press every button on the remote and on the controller: A, B, X, Y, the D-pad, both sticks (move and click), the
      shoulders and triggers, Start, Back, Home and Play/Pause. Note what the right-hand panels show.
    - Choose "Test tone": do you hear it? Choose "Full screen": does it change anything?
-   - Choose "Save report". **Back** returns to the launcher.
+   - **Back** (or B) saves the report and returns to the launcher. The page also saves it after the checks and every
+     10 s while new events come in, so nothing needs a click; "Save report" also copies it to logcat.
 2. **OpenOMF, remap `native`.** In the launcher, set "Gamepad to keys" to `native`, then choose "Play OpenOMF". Press
    Select or A on Start. In the game:
    - Move through the menus with the D-pad and the left stick. A selects; Back and Start are Escape (back).
@@ -88,6 +90,28 @@ adb logcat -s TvSpike:V chromium:V | tee spike-logcat.txt
    Open. The same remap and Back handling apply.
 6. **Relaunch.** Leave the app and start it again, then play OpenOMF: it should not download or unpack the game
    data again (IndexedDB kept it).
+
+## Moving around without a mouse
+
+On the launcher and the diagnostics page the app moves the focus itself, from the Android key events. It does not
+depend on whether the WebView passes the keys to the page.
+
+- The remote's D-pad, a pad's D-pad (a DualShock 4's is a hat, not keys) and left stick move.
+- The remote's centre button, Enter and A select.
+- Back and B go back.
+
+Version 0.1 left this to the page, and on the Shield neither the remote nor a DualShock 4 moved anything. If it still
+fails, `adb logcat -s TvSpike` shows a `nav ...` line for each move the app sent, after the `key` or `motion` line of
+the event. Send those lines.
+
+Ways in that need no button on the TV:
+
+- **From a computer**, with Chrome and adb: open `chrome://inspect` and inspect the page. In its console, run
+  `spikeSave()` to save the report, or `spikeNav('down')` and `spikeNav('select')` to move and choose. In 0.1,
+  run `AndroidSpike.saveReport(JSON.stringify(spikeReport))` there instead.
+- **Taps:** `adb shell input tap X Y` presses a point on the screen, in the display's pixels (`adb shell wm size`).
+  At 1920×1080, "Save report" is near 1785,60.
+- **A USB or Bluetooth mouse** works as in any browser.
 
 ## What to send back
 
@@ -130,8 +154,9 @@ adb shell input keyevent 96
 | Back (short) | Escape in a game; back to the launcher from the diagnostics; leave from the launcher |
 | Back (held 0.8 s) | back to the launcher, from anywhere |
 
-The remap applies only in games, not on the launcher or the diagnostics page. On the launcher, A selects. The
-diagnostics page sees the raw events, so its table shows what the WebView does by itself.
+The remap applies only in games. On the launcher and the diagnostics page, the D-pad and left stick move the focus,
+A or the centre button selects, and B or Back goes back. Those events also reach the WebView unchanged. That way
+the diagnostics table still shows what the WebView does with each one by itself.
 
 ## Build it
 
