@@ -35,6 +35,37 @@ no `file://`). That gives IndexedDB, streaming WebAssembly and WebTransport the 
 | Does WebTransport work in WebView, or does it fall back to WebSocket? | Diagnostics, "Relay test" (set a relay in the launcher first) |
 | Does element full screen work (`onShowCustomView`)? | Diagnostics, "Full screen" button; F11 in OpenOMF |
 
+## Findings: first run (0.1, Shield, DualShock 4)
+
+The device was a SHIELD Android TV (`mdarcy`, the 2019 Pro) on Android 11 (API 30), with WebView 159. The pad was a
+DualShock 4 (`054c:05c4`) over Bluetooth. The report and logcat cover the diagnostics; OpenOMF was also played with the
+default remap, `native`.
+
+- **The web platform is all there:**
+  - WebGL2 on the Tegra (GLSL ES 3.00, float targets, max texture 4096).
+  - WebAssembly: `openomf.wasm` compiles in 61 ms.
+  - IndexedDB (8 MB written in 46 ms, read in 39 ms) and a 10.7 GB quota.
+  - WebTransport and Workers. `DecompressionStream` is there too.
+  - Audio running with no click (48 kHz, 5 ms base latency).
+- **Frame rate:** a steady 59.9 fps with no long frames. The display runs at 3840×2160 at 59.94 Hz; the UI is
+  1920×1080 at density 2, so the page has 960×540 CSS pixels.
+- **The Gamepad API works.** The DS4 shows as "Wireless Controller (STANDARD GAMEPAD ...)" with `mapping: "standard"`,
+  17 buttons and 4 axes. 15 buttons were seen pressed, including the D-pad as buttons 12 to 15. Not seen: 8 and 16,
+  that is Share and PS.
+- **Pad buttons make no DOM key events.** A, B, X, Y, L1/R1, L2/R2, the stick clicks and Start all give "no DOM key
+  event": the WebView sends a gamepad's events to the Gamepad API only.
+  - The DS4's D-pad is a hat (`AXIS_HAT_X/Y`), not DPAD keys. The WebView takes those motion events, so Android
+    synthesizes no DPAD keys from them. That is why 0.1 could not move the focus with the pad.
+  - Share arrives as `KEYCODE_BACK`. Clicking the touchpad arrives as `BUTTON_SELECT` from a separate "Touchpad" device,
+    then a `MENU` fallback. Only that one makes a DOM key, and it is "Unidentified".
+- **The remap gets the game playable:** with `native`, OpenOMF played well with one DS4.
+- **Not yet known:**
+  - the Shield remote (none of its keys are in this log);
+  - the `js` and `off` remaps in the game;
+  - OpenOMF using the pad itself, through the Gamepad API, with `off`;
+  - the relay test;
+  - full screen.
+
 ## Install on the Shield
 
 1. **Turn on developer options.** On the Shield, go to Settings → Device Preferences → About and select **Build** 7
