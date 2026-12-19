@@ -1,0 +1,114 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Browser ports on TV: spike</title>
+<link rel="stylesheet" href="spike.css">
+<style>
+  body { font-size: 16px; }
+  h1 { font-size: 34px; } h1 small { font-size: 13px; }
+  main { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; padding: 26px 40px; height: 100%; }
+  .bar { margin: 8px 0 14px; }
+  .menu { display: flex; flex-direction: column; gap: 9px; }
+  .menu button, .menu input { padding: 9px 14px; font-size: 17px; }
+  .menu button { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .menu button .tag { font-size: 11px; color: var(--dim); letter-spacing: .12em; text-transform: uppercase;
+    white-space: nowrap; }
+  .menu button.big { font-size: 21px; padding: 12px 18px; border-color: #7a1f1f;
+    background: linear-gradient(#5a1414, #2c0b0b); }
+  .row { display: flex; gap: 8px; } .row input { flex: 1; min-width: 0; } .row button { white-space: nowrap; }
+  .side { background: var(--panel); border: 1px solid #262b35; border-radius: 10px; padding: 16px 20px;
+    overflow: hidden; font-size: 13.5px; color: var(--dim); align-self: start; }
+  .side h2 { font-size: 13px; }
+  .side p { margin: 0 0 9px; } .side b { color: var(--text); }
+  .side .mono { font-size: 11.5px; word-break: break-all; }
+  #status { min-height: 1.4em; font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <section>
+    <h1><small>Android TV spike</small>Browser ports</h1>
+    <div class="bar"></div>
+    <div class="menu" id="menu">
+      <button class="big" id="diag"><span>Run the diagnostics</span><span class="tag">start here</span></button>
+      <button class="big" id="omf"><span>Play OpenOMF</span><span class="tag" id="omftag">bundled</span></button>
+      <div class="row"><input id="relay" placeholder="OpenOMF relay: wss://HOST/vnet" spellcheck="false">
+        <button id="relaysave">Save</button></div>
+      <div class="row"><input id="url" placeholder="Another port: https://…" spellcheck="false" inputmode="url">
+        <button id="go">Open</button></div>
+      <button id="remap"><span>Gamepad to keys</span><span class="tag" id="remaptag">native</span></button>
+      <button id="exit"><span>Leave</span><span class="tag">Back</span></button>
+      <div id="status" class="dim"></div>
+    </div>
+  </section>
+  <aside class="side">
+    <h2>How to use it</h2>
+    <p><b>Up / Down</b> moves, <b>Select</b> or <b>A</b> chooses. <b>Back</b> leaves a page; in a game it is
+      <b>Escape</b> (the game's menu). <b>Hold Back</b> anywhere to come back here.</p>
+    <p><b>Gamepad to keys</b> (in games): A and X punch (Return), B and Y kick (Right Shift), the D-pad and left stick
+      are the arrows, Start is Escape, Select or Play/Pause is full screen (F11). <i>native</i> sends Android key
+      events to the WebView, <i>js</i> sends DOM key events in the page, <i>off</i> passes the pad through untouched
+      (the game then sees only what the WebView makes of it, Gamepad API included).</p>
+    <p><b>Diagnostics</b> checks WebGL2, WebAssembly, storage, audio, WebTransport, the Gamepad API and the frame
+      rate, logs every key and stick event, and saves a report:</p>
+    <p class="mono">adb logcat -s TvSpike<br>adb pull /sdcard/Android/data/io.github.venkamikaze.tvspike/files/spike-report.json</p>
+    <p>The page can be inspected from a computer at <b>chrome://inspect</b> (adb over the network).</p>
+    <p id="ver" class="mono"></p>
+  </aside>
+</main>
+<script src="spike.js"></script>
+<script>
+(function () {
+  'use strict';
+  var S = window.Spike;
+  var $ = function (id) { return document.getElementById(id); };
+  var info = S.info();
+  $('ver').textContent = (info.model || 'no device info') + ' · Android ' + (info.android || '?') + ' · ' +
+    (info.webview || navigator.userAgent.replace(/.*Chrome\/(\S+).*/, 'Chrome $1'));
+
+  // the bundled game, if the APK has it
+  fetch('/openomf/index.html', { method: 'HEAD' }).then(function (r) {
+    if (!r.ok) { throw new Error(r.status); }
+  }).catch(function () { $('omf').disabled = true; $('omftag').textContent = 'not bundled'; });
+
+  $('relay').value = S.pref('relay');
+  $('url').value = S.pref('url');
+  function showRemap() { $('remaptag').textContent = S.remap(); }
+  showRemap();
+
+  $('diag').addEventListener('click', function () { location.href = 'diag.html'; });
+  $('omf').addEventListener('click', function () { location.href = '/openomf/index.html'; });
+  $('relaysave').addEventListener('click', function () {
+    var v = $('relay').value.trim();
+    if (v && !/^(wss?):\/\/[^\s]+$/.test(v)) { status('A relay is ws://HOST:PORT/vnet or wss://HOST/vnet', 'bad'); return; }
+    S.setPref('relay', v);
+    status(v ? 'OpenOMF will use ' + v + ' (the relay must allow the origin https://appassets.androidplatform.net)'
+      : 'OpenOMF has no relay: single player only', 'ok');
+  });
+  function go() {
+    var v = $('url').value.trim();
+    if (!/^https?:\/\//.test(v)) { status('Type a full address, https://...', 'bad'); return; }
+    S.setPref('url', v);
+    S.open(v);
+  }
+  $('go').addEventListener('click', go);
+  $('url').addEventListener('keydown', function (e) { if (e.key === 'Enter') { go(); } });
+  $('relay').addEventListener('keydown', function (e) { if (e.key === 'Enter') { $('relaysave').click(); } });
+  $('remap').addEventListener('click', function () {
+    var order = ['native', 'js', 'off'];
+    S.setRemap(order[(order.indexOf(S.remap()) + 1) % order.length]);
+    showRemap();
+  });
+  $('exit').addEventListener('click', function () { S.exit(); });
+
+  function status(text, cls) { var el = $('status'); el.textContent = text; el.className = cls || 'dim'; }
+
+  S.focusNav(document.getElementById('menu'));
+  $('diag').focus();
+})();
+</script>
+</body>
+</html>

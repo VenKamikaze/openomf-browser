@@ -1,0 +1,462 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diagnostics: Android TV spike</title>
+<link rel="stylesheet" href="spike.css">
+<style>
+  body { font-size: 12.5px; }
+  header { display: flex; align-items: center; gap: 18px; padding: 10px 20px 0; }
+  header h1 { font-size: 20px; }
+  header h1 small { font-size: 10px; }
+  h2 { font-size: 11px; margin-bottom: 4px; }
+  #tools { display: flex; gap: 7px; margin-left: auto; }
+  #tools button { padding: 5px 10px; font-size: 13px; }
+  .bar { margin: 7px 20px 0; height: 4px; }
+  main { display: grid; grid-template-columns: 1.1fr 1fr; gap: 12px; padding: 8px 20px 12px;
+    height: calc(100% - 60px); }
+  .col { min-height: 0; overflow: hidden; }
+  #results { height: 100%; overflow-y: auto; padding-right: 8px; scroll-behavior: smooth; }
+  section { background: var(--panel); border: 1px solid #262b35; border-radius: 8px; padding: 8px 12px;
+    margin-bottom: 8px; }
+  table { border-collapse: collapse; width: 100%; }
+  td { padding: 2px 4px; vertical-align: top; border-bottom: 1px solid #222731; overflow-wrap: anywhere; }
+  td:first-child { width: 30%; color: var(--dim); }
+  td.s { width: 18px; text-align: center; font-weight: 800; }
+  #right { display: grid; grid-template-rows: auto minmax(70px, .9fr) 1fr 1fr; gap: 8px; height: 100%; }
+  #right section { margin: 0; min-height: 0; overflow: hidden; }
+  .log { font-family: ui-monospace, "Droid Sans Mono", monospace; font-size: 10.5px; line-height: 1.25;
+    white-space: pre; overflow: hidden; height: calc(100% - 18px); }
+  #pads { font-family: ui-monospace, monospace; font-size: 10.5px; white-space: pre-wrap; }
+  #mapbox { overflow-y: auto; }
+  #map td { font-family: ui-monospace, monospace; font-size: 10.5px; }
+  #map td:first-child { width: 34%; color: var(--text); }
+  .btn { display: inline-block; min-width: 22px; padding: 0 3px; margin: 1px; text-align: center;
+    background: var(--steel); border-radius: 3px; }
+  .btn.on { background: var(--red-hi); color: #000; }
+  #perf canvas { width: 128px; height: 72px; float: right; border: 1px solid #333; }
+</style>
+</head>
+<body>
+<header>
+  <h1><small>Android TV spike</small>Diagnostics</h1>
+  <div id="tools">
+    <button id="b-tone">Test tone</button>
+    <button id="b-fs">Full screen</button>
+    <button id="b-net">Relay test</button>
+    <button id="b-perf">Frame rate again</button>
+    <button id="b-save">Save report</button>
+  </div>
+</header>
+<div class="bar"></div>
+<main>
+  <div class="col"><div id="results">
+    <section><h2>Device</h2><table id="t-device"></table></section>
+    <section><h2>Web platform</h2><table id="t-features"></table></section>
+    <section id="perf"><h2>Frame rate (WebGL2, 5 s)</h2><canvas id="glc" width="320" height="180"></canvas>
+      <table id="t-perf"></table></section>
+    <section><h2>Network</h2><table id="t-net"></table></section>
+    <section><h2>Report</h2><table id="t-report"></table></section>
+  </div></div>
+  <div class="col" id="right">
+    <section><h2>Gamepad API</h2><div id="pads" class="dim">No gamepad seen yet: press a button on one.</div></section>
+    <section id="mapbox"><h2>What each button becomes in the page</h2><table id="map"></table></section>
+    <section><h2>DOM key events</h2><div class="log" id="domlog"></div></section>
+    <section><h2>Android events (MainActivity)</h2><div class="log" id="natlog"></div></section>
+  </div>
+</main>
+<script src="spike.js"></script>
+<script>
+(function () {
+  'use strict';
+  var S = window.Spike;
+  var $ = function (id) { return document.getElementById(id); };
+  var report = { when: new Date().toISOString(), device: {}, features: {}, perf: {}, net: {}, gamepads: {},
+    buttonMap: {}, domKeys: [], androidEvents: [], notes: [] };
+
+  function esc(s) { return String(s).replace(/[&<>]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]; }); }
+  function row(table, name, value, state) {
+    var tr = document.createElement('tr');
+    var mark = state === true ? '<td class="s ok">✓</td>' : state === false ? '<td class="s bad">✗</td>'
+      : state === 'warn' ? '<td class="s warn">!</td>' : '<td class="s dim">·</td>';
+    tr.innerHTML = '<td>' + esc(name) + '</td>' + mark + '<td>' + esc(value) + '</td>';
+    $(table).appendChild(tr);
+    return tr;
+  }
+
+  // ---- The device (from MainActivity) --------------------------------------------------------------------
+  var info = S.info();
+  report.device = info;
+  if (!S.android) { row('t-device', 'Android bridge', 'none: this is a desktop browser', 'warn'); }
+  [['Model', info.manufacturer && (info.manufacturer + ' ' + info.model + ' (' + info.device + ')')],
+   ['Android', info.android && (info.android + ' (API ' + info.sdk + ')')],
+   ['ABIs', info.abis && info.abis.join(' ')],
+   ['WebView', info.webview],
+   ['TV mode / leanback', info.television !== undefined && (info.television + ' / ' + info.leanback)],
+   ['Memory', info.memTotalMB && (info.memTotalMB + ' MB, ' + info.memAvailMB + ' MB free, app class ' +
+     info.memoryClassMB + '/' + info.largeMemoryClassMB + ' MB')],
+   ['GLES (device)', info.glesVersion],
+   ['Display', info.display && (info.display.mode + ', density ' + info.display.density + ' (' +
+     info.display.densityDpi + ' dpi); modes ' + info.display.modes.join(' '))]
+  ].forEach(function (r) { if (r[1]) { row('t-device', r[0], r[1]); } });
+  (info.inputDevices || []).forEach(function (d) {
+    if (d.virtual || /^(gpio|uinput)/i.test(d.name)) { return; }
+    row('t-device', 'Input: ' + d.name, d.sources + ' · ' + d.vendor + ':' + d.product +
+      (d.axes.length ? ' · axes ' + d.axes.join(' ').replace(/AXIS_/g, '') : ''));
+  });
+  row('t-device', 'Page', innerWidth + '×' + innerHeight + ' CSS px, DPR ' + devicePixelRatio + ', screen ' +
+    screen.width + '×' + screen.height);
+
+  // ---- Web platform checks -------------------------------------------------------------------------------
+  function feature(name, fn) {
+    var tr = row('t-features', name, '…');
+    var t0 = performance.now();
+    return Promise.resolve().then(fn).then(function (r) { return r; }, function (e) {
+      return { ok: false, detail: String(e && e.message || e) };
+    }).then(function (r) {
+      var ms = Math.round(performance.now() - t0);
+      tr.children[1].outerHTML = r.ok === true ? '<td class="s ok">✓</td>' : r.ok === false
+        ? '<td class="s bad">✗</td>' : '<td class="s warn">!</td>';
+      tr.children[2].textContent = r.detail + (ms > 20 ? ' (' + ms + ' ms)' : '');
+      report.features[name] = { ok: r.ok, detail: r.detail, ms: ms };
+    });
+  }
+
+  var checks = [
+    ['User agent', function () { return { ok: null, detail: navigator.userAgent }; }],
+    ['Secure context', function () {
+      return { ok: isSecureContext, detail: location.origin + (isSecureContext ? '' : ' (not secure: IndexedDB and WebTransport suffer)') };
+    }],
+    ['WebGL2', function () {
+      var c = document.createElement('canvas'), gl = c.getContext('webgl2');
+      if (!gl) { return { ok: false, detail: 'no webgl2 context: the ports cannot draw' }; }
+      var dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      var r = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+      return { ok: true, detail: r + ' · ' + gl.getParameter(gl.VERSION) + ' · max texture ' +
+        gl.getParameter(gl.MAX_TEXTURE_SIZE) };
+    }],
+    ['WebGL2 GLSL ES 3.00 + float target', function () {
+      var gl = document.createElement('canvas').getContext('webgl2');
+      if (!gl) { return { ok: false, detail: 'no webgl2' }; }
+      function sh(type, src) {
+        var s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { throw new Error(gl.getShaderInfoLog(s)); }
+        return s;
+      }
+      var p = gl.createProgram();
+      gl.attachShader(p, sh(gl.VERTEX_SHADER, '#version 300 es\nin vec2 a; out vec2 v; void main(){v=a;gl_Position=vec4(a,0.,1.);}'));
+      gl.attachShader(p, sh(gl.FRAGMENT_SHADER, '#version 300 es\nprecision highp float; precision highp usampler2D;\n' +
+        'uniform usampler2D t; in vec2 v; out vec4 o; void main(){uint i=texture(t,v).r; o=vec4(float(i)/255.,v,1.);}'));
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { throw new Error(gl.getProgramInfoLog(p)); }
+      var fl = !!gl.getExtension('EXT_color_buffer_float'), hf = !!gl.getExtension('EXT_color_buffer_half_float');
+      return { ok: true, detail: 'shaders link; EXT_color_buffer_float ' + fl + ', half float ' + hf };
+    }],
+    ['WebAssembly', function () {
+      var ok = typeof WebAssembly === 'object' && WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]));
+      return { ok: ok, detail: ok ? 'instantiateStreaming ' + (typeof WebAssembly.instantiateStreaming === 'function') +
+        ', SIMD/threads not needed' : 'missing' };
+    }],
+    ['OpenOMF wasm compiles', function () {
+      if (typeof WebAssembly.compileStreaming !== 'function') { return { ok: false, detail: 'no compileStreaming' }; }
+      var t0 = performance.now();
+      return WebAssembly.compileStreaming(fetch('/openomf/openomf.wasm')).then(function (m) {
+        return { ok: true, detail: 'compiled in ' + Math.round(performance.now() - t0) + ' ms, ' +
+          WebAssembly.Module.imports(m).length + ' imports' };
+      }, function (e) { return { ok: null, detail: 'not bundled or failed: ' + e.message }; });
+    }],
+    ['IndexedDB (8 MB write + read)', function () {
+      return new Promise(function (resolve, reject) {
+        var req = indexedDB.open('spike-test', 1);
+        req.onupgradeneeded = function () { req.result.createObjectStore('s'); };
+        req.onerror = function () { reject(req.error); };
+        req.onsuccess = function () {
+          var db = req.result, data = new Uint8Array(8 << 20);
+          for (var i = 0; i < data.length; i += 4096) { data[i] = i & 255; }
+          var t0 = performance.now(), tx = db.transaction('s', 'readwrite');
+          tx.objectStore('s').put(data.buffer, 'k');
+          tx.oncomplete = function () {
+            var w = performance.now() - t0, t1 = performance.now();
+            var g = db.transaction('s').objectStore('s').get('k');
+            g.onsuccess = function () {
+              var back = new Uint8Array(g.result), same = back.length === data.length && back[4096 * 7] === data[4096 * 7];
+              db.transaction('s', 'readwrite').objectStore('s').delete('k');
+              resolve({ ok: same, detail: 'write ' + Math.round(w) + ' ms, read ' + Math.round(performance.now() - t1) +
+                ' ms' + (same ? '' : ', data differs') });
+            };
+            g.onerror = function () { reject(g.error); };
+          };
+          tx.onerror = function () { reject(tx.error); };
+        };
+      });
+    }],
+    ['Storage quota', function () {
+      if (!navigator.storage || !navigator.storage.estimate) { return { ok: null, detail: 'no StorageManager' }; }
+      return Promise.all([navigator.storage.estimate(), navigator.storage.persisted ? navigator.storage.persisted() : null])
+        .then(function (r) {
+          return { ok: r[0].quota > 64e6, detail: Math.round(r[0].quota / 1e6) + ' MB quota, ' +
+            Math.round(r[0].usage / 1e6) + ' MB used, persisted ' + r[1] };
+        });
+    }],
+    ['Audio (AudioContext)', function () {
+      var C = window.AudioContext || window.webkitAudioContext;
+      if (!C) { return { ok: false, detail: 'no AudioContext' }; }
+      var ac = new C();
+      var before = ac.state;
+      return ac.resume().then(function () {
+        var d = 'state ' + before + ' → ' + ac.state + ' without a click, ' + ac.sampleRate + ' Hz, base latency ' +
+          Math.round((ac.baseLatency || 0) * 1000) + ' ms, output latency ' + Math.round((ac.outputLatency || 0) * 1000) + ' ms';
+        ac.close();
+        return { ok: ac.state !== 'suspended' ? true : 'warn', detail: d };
+      });
+    }],
+    ['WebSocket / WebTransport', function () {
+      var wt = typeof WebTransport === 'function';
+      return { ok: typeof WebSocket === 'function' ? (wt ? true : null) : false, detail: 'WebSocket ' +
+        (typeof WebSocket === 'function') + ', WebTransport ' + wt + (wt ? '' : ' (the ports fall back to WebSocket)') };
+    }],
+    ['Gamepad API', function () {
+      var has = typeof navigator.getGamepads === 'function', pads = has ? navigator.getGamepads() : [];
+      var n = Array.prototype.filter.call(pads || [], Boolean).length;
+      return { ok: has ? (n ? true : null) : false, detail: has ? 'getGamepads present, ' + n +
+        ' connected now (a pad shows only after a button press; watch the panel on the right)' : 'getGamepads missing' };
+    }],
+    ['Keyboard Lock / Fullscreen API', function () {
+      return { ok: null, detail: 'navigator.keyboard.lock ' + !!(navigator.keyboard && navigator.keyboard.lock) +
+        ', fullscreenEnabled ' + document.fullscreenEnabled + ' (try the Full screen button)' };
+    }],
+    ['Worker (blob URL)', function () {
+      return new Promise(function (resolve) {
+        var w = new Worker(URL.createObjectURL(new Blob(['onmessage=function(e){postMessage(e.data*2)}'],
+          { type: 'text/javascript' })));
+        w.onmessage = function (e) { w.terminate(); resolve({ ok: e.data === 42, detail: 'round trip ok' }); };
+        w.onerror = function (e) { resolve({ ok: false, detail: e.message }); };
+        w.postMessage(21);
+      });
+    }],
+    ['DecompressionStream deflate-raw', function () {
+      try { new DecompressionStream('deflate-raw'); return { ok: true, detail: 'present (the data zip unpacks natively)' }; }
+      catch (e) { return { ok: null, detail: 'missing: ' + e.message }; }
+    }],
+    ['SharedArrayBuffer / isolation', function () {
+      return { ok: null, detail: 'SharedArrayBuffer ' + (typeof SharedArrayBuffer) + ', crossOriginIsolated ' +
+        window.crossOriginIsolated + ' (OpenOMF needs neither)' };
+    }],
+    ['Pointer media queries', function () {
+      var q = function (m) { return matchMedia(m).matches; };
+      return { ok: null, detail: 'pointer coarse ' + q('(pointer: coarse)') + ', fine ' + q('(pointer: fine)') +
+        ', none ' + q('(pointer: none)') + ', any-pointer fine ' + q('(any-pointer: fine)') + ', hover ' + q('(hover: hover)') +
+        (q('(pointer: coarse)') && !q('(any-pointer: fine)') ? ' → the OpenOMF page shows its "wants keys" note' : '') };
+    }]
+  ];
+
+  var featuresDone = checks.reduce(function (p, c) { return p.then(function () { return feature(c[0], c[1]); }); },
+    Promise.resolve());
+
+  // ---- Frame rate --------------------------------------------------------------------------------------------
+  function perfTest() {
+    $('t-perf').innerHTML = '';
+    var gl = $('glc').getContext('webgl2');
+    if (!gl) { row('t-perf', 'WebGL2', 'none', false); return Promise.resolve(); }
+    var frames = [], t0 = null, last = null;
+    return new Promise(function (resolve) {
+      function step(t) {
+        if (t0 === null) { t0 = t; last = t; }
+        else { frames.push(t - last); last = t; }
+        var k = (t - t0) / 1000;
+        gl.clearColor(0.5 + 0.5 * Math.sin(k * 6), 0.1, 0.1, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(Math.round((Math.sin(k * 3) * 0.5 + 0.5) * 280), 60, 40, 60);
+        gl.clearColor(1, 1, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.disable(gl.SCISSOR_TEST);
+        if (t - t0 < 5000) { requestAnimationFrame(step); return; }
+        var sorted = frames.slice().sort(function (a, b) { return a - b; });
+        var mean = frames.reduce(function (a, b) { return a + b; }, 0) / frames.length;
+        var p99 = sorted[Math.floor(sorted.length * 0.99)], long = frames.filter(function (f) { return f > mean * 1.8; }).length;
+        report.perf = { fps: +(1000 / mean).toFixed(1), meanMs: +mean.toFixed(2), p99Ms: +p99.toFixed(1),
+          longFrames: long, frames: frames.length };
+        row('t-perf', 'rAF rate', report.perf.fps + ' fps (mean ' + report.perf.meanMs + ' ms)', report.perf.fps > 55 ? true : 'warn');
+        row('t-perf', 'Slowest 1 %', report.perf.p99Ms + ' ms; ' + long + ' long frames of ' + frames.length,
+          long < frames.length / 50 ? true : 'warn');
+        resolve();
+      }
+      requestAnimationFrame(step);
+    });
+  }
+
+  // ---- Network: the relay the launcher saved -------------------------------------------------------------
+  function netTest() {
+    $('t-net').innerHTML = '';
+    var relay = S.pref('relay');
+    if (!relay) { row('t-net', 'Relay', 'none saved in the launcher: nothing to test', null); return Promise.resolve(); }
+    function ws() {
+      return new Promise(function (resolve) {
+        var t0 = performance.now(), done = false, s;
+        function end(ok, d) { if (done) { return; } done = true; try { s.close(); } catch (e) {} resolve({ ok: ok, detail: d }); }
+        try { s = new WebSocket(relay); } catch (e) { end(false, e.message); return; }
+        s.onopen = function () { end(true, 'open in ' + Math.round(performance.now() - t0) + ' ms'); };
+        s.onerror = function () { end(false, 'error (wrong address, no TLS certificate, or the relay refused origin ' + location.origin + ')'); };
+        s.onclose = function (e) { end(false, 'closed ' + e.code); };
+        setTimeout(function () { end(false, 'no answer in 8 s'); }, 8000);
+      });
+    }
+    function wt() {
+      if (typeof WebTransport !== 'function') { return Promise.resolve({ ok: null, detail: 'no WebTransport here' }); }
+      if (!/^wss:/.test(relay)) { return Promise.resolve({ ok: null, detail: 'only with a wss:// relay' }); }
+      var url = relay.replace(/^wss:/, 'https:'), t0 = performance.now(), t;
+      try { t = new WebTransport(url); } catch (e) { return Promise.resolve({ ok: false, detail: e.message }); }
+      return Promise.race([t.ready.then(function () {
+        var ms = Math.round(performance.now() - t0); t.close(); return { ok: true, detail: 'ready in ' + ms + ' ms' };
+      }), new Promise(function (r) { setTimeout(function () { r({ ok: false, detail: 'no answer in 8 s' }); }, 8000); })])
+        .catch(function (e) { return { ok: false, detail: String(e.message || e) }; });
+    }
+    return ws().then(function (r) {
+      row('t-net', 'WebSocket ' + relay, r.detail, r.ok); report.net.websocket = r;
+      return wt();
+    }).then(function (r) { row('t-net', 'WebTransport', r.detail, r.ok); report.net.webtransport = r; });
+  }
+
+  // ---- Input -----------------------------------------------------------------------------------------------
+  var domLines = [], natLines = [];
+  function push(lines, el, text) {
+    lines.unshift(text);
+    if (lines.length > 40) { lines.length = 40; }
+    el.textContent = lines.join('\n');
+  }
+  function stamp() { return (performance.now() / 1000).toFixed(2).padStart(8); }
+
+  // The pairing of an Android key event with the DOM event that follows it: the table "what each button becomes".
+  var pending = null;
+  var mapRows = {};
+  function setMap(android, what, ok) {
+    report.buttonMap[android] = what;
+    if (!mapRows[android]) { mapRows[android] = row('map', android, '', null); }
+    mapRows[android].children[1].outerHTML = ok ? '<td class="s ok">✓</td>' : '<td class="s bad">✗</td>';
+    mapRows[android].children[2].textContent = what;
+  }
+
+  ['keydown', 'keyup'].forEach(function (type) {
+    window.addEventListener(type, function (e) {
+      var d = { t: Math.round(performance.now()), type: type, key: e.key, code: e.code, keyCode: e.keyCode,
+        location: e.location, repeat: e.repeat, trusted: e.isTrusted };
+      if (report.domKeys.length < 400) { report.domKeys.push(d); }
+      if (!e.repeat) {
+        push(domLines, $('domlog'), stamp() + ' ' + type.padEnd(7) + ' key=' + JSON.stringify(e.key) + ' code=' +
+          JSON.stringify(e.code) + ' keyCode=' + e.keyCode + (e.location ? ' loc=' + e.location : '') +
+          (e.isTrusted ? '' : ' (synthetic)'));
+      }
+      if (type === 'keydown' && pending && !e.repeat) {
+        setMap(pending, 'key ' + JSON.stringify(e.key) + ', code ' + JSON.stringify(e.code) + ', keyCode ' + e.keyCode, true);
+        pending = null;
+      }
+      // the page itself must not move: the arrows scroll the results; the rest stays here
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        if (type === 'keydown') { $('results').scrollTop += e.key === 'ArrowDown' ? 140 : -140; }
+        e.preventDefault();
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        if (type === 'keydown') { moveTool(e.key === 'ArrowRight' ? 1 : -1); }
+        e.preventDefault();
+      } else if (e.key === ' ' || e.key === 'Tab') {
+        e.preventDefault();
+      }
+    }, true);
+  });
+
+  // MainActivity calls this for every key and stick event it sees, and for what its remap sends.
+  window.spikeNative = function (kind, ev) {
+    ev.t = Math.round(performance.now()); ev.kind = kind;
+    if (report.androidEvents.length < 600) { report.androidEvents.push(ev); }
+    if (kind === 'key') {
+      if (ev.repeat) { return; }
+      push(natLines, $('natlog'), stamp() + ' ' + ev.action.padEnd(4) + ' ' + ev.keyCode + ' scan=' + ev.scanCode +
+        (ev.fallback ? ' FALLBACK' : '') + ' [' + ev.source + '] ' + ev.device);
+      if (ev.action === 'down' && ev.keyCode !== 'KEYCODE_BACK') {
+        var name = ev.keyCode + (ev.fallback ? ' (fallback)' : '') + ' · ' + ev.device;
+        pending = name;
+        setTimeout(function () { if (pending === name) { setMap(name, 'no DOM key event', false); pending = null; } }, 250);
+      }
+    } else if (kind === 'motion') {
+      var ax = Object.keys(ev.axes).filter(function (k) { return Math.abs(ev.axes[k]) >= 0.1; })
+        .map(function (k) { return k.replace('AXIS_', '') + '=' + ev.axes[k]; }).join(' ');
+      push(natLines, $('natlog'), stamp() + ' axes ' + (ax || 'centred') + ' · ' + ev.device);
+    } else if (kind === 'inject') {
+      push(natLines, $('natlog'), stamp() + '   → remap ' + ev.how + ' ' + (ev.code || ev.keyCode) +
+        (ev.type ? ' ' + ev.type : ''));
+    }
+  };
+
+  // The Gamepad API, read every frame as a game would.
+  var padSeen = false;
+  window.addEventListener('gamepadconnected', function (e) {
+    report.notes.push('gamepadconnected: ' + e.gamepad.id + ' mapping=' + e.gamepad.mapping);
+    push(natLines, $('natlog'), stamp() + ' DOM gamepadconnected ' + e.gamepad.id);
+  });
+  window.addEventListener('gamepaddisconnected', function (e) {
+    report.notes.push('gamepaddisconnected: ' + e.gamepad.id);
+  });
+  function pollPads() {
+    var pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    var html = [];
+    Array.prototype.forEach.call(pads || [], function (p) {
+      if (!p) { return; }
+      padSeen = true;
+      var r = report.gamepads[p.id] || (report.gamepads[p.id] = { mapping: p.mapping, buttons: p.buttons.length,
+        axes: p.axes.length, pressed: [] });
+      var btns = p.buttons.map(function (b, i) {
+        if (b.pressed && r.pressed.indexOf(i) < 0) { r.pressed.push(i); }
+        return '<span class="btn' + (b.pressed ? ' on' : '') + '">' + i + '</span>';
+      }).join('');
+      var axes = p.axes.map(function (a) { return a.toFixed(2); }).join(' ');
+      html.push('<b>' + esc(p.index + ': ' + p.id) + '</b> <span class="dim">mapping "' + esc(p.mapping) + '"</span>\n' +
+        btns + '\naxes ' + axes);
+    });
+    if (padSeen) { $('pads').innerHTML = html.length ? html.join('\n') : '<span class="dim">pad gone</span>'; }
+    requestAnimationFrame(pollPads);
+  }
+  requestAnimationFrame(pollPads);
+
+  // ---- Tools ------------------------------------------------------------------------------------------------
+  var tools = Array.prototype.slice.call(document.querySelectorAll('#tools button'));
+  function moveTool(d) {
+    var i = tools.indexOf(document.activeElement);
+    tools[i < 0 ? 0 : (i + d + tools.length) % tools.length].focus();
+  }
+  $('b-tone').addEventListener('click', function () {
+    var ac = new (window.AudioContext || window.webkitAudioContext)(), o = ac.createOscillator(), g = ac.createGain();
+    o.frequency.value = 440; g.gain.value = 0.2; o.connect(g).connect(ac.destination);
+    o.start(); o.stop(ac.currentTime + 0.6);
+    setTimeout(function () { ac.close(); }, 900);
+    report.notes.push('tone played, state ' + ac.state);
+  });
+  $('b-fs').addEventListener('click', function () {
+    if (document.fullscreenElement) { document.exitFullscreen(); return; }
+    document.documentElement.requestFullscreen().then(function () {
+      report.features['Fullscreen request'] = { ok: true, detail: 'entered' };
+      return navigator.keyboard && navigator.keyboard.lock ? navigator.keyboard.lock(['Escape']).then(function () {
+        report.features['Keyboard Lock (Escape)'] = { ok: true, detail: 'locked' };
+      }) : null;
+    }).catch(function (e) {
+      report.features['Fullscreen request'] = { ok: false, detail: String(e.message || e) };
+    }).then(function () { push(natLines, $('natlog'), stamp() + ' fullscreen: ' + JSON.stringify(report.features['Fullscreen request'])); });
+  });
+  $('b-net').addEventListener('click', function () { netTest(); });
+  $('b-perf').addEventListener('click', function () { perfTest(); });
+  $('b-save').addEventListener('click', function () { save('saved by hand'); });
+
+  function save(why) {
+    report.saved = new Date().toISOString();
+    report.remap = S.remap();
+    var path = S.saveReport(JSON.stringify(report, null, 1));
+    $('t-report').innerHTML = '';
+    row('t-report', 'Report', path ? why + ': ' + path : 'not saved (no Android bridge)', !!path);
+    row('t-report', 'Get it', 'adb pull ' + (path || '/sdcard/Android/data/io.github.venkamikaze.tvspike/files/spike-report.json'));
+  }
+  window.spikeReport = report; // for chrome://inspect
+
+  featuresDone.then(perfTest).then(netTest).then(function () { save('saved after the checks'); });
+  tools[0].focus();
+})();
+</script>
+</body>
+</html>
