@@ -189,7 +189,17 @@ public class MainActivity extends Activity {
         int code = e.getKeyCode();
         logKey(e);
 
-        if (code == KeyEvent.KEYCODE_BACK) { return handleBack(e); }
+        if (code == KeyEvent.KEYCODE_BACK) {
+            // In a game, a Back that Android made from a key the page left unhandled is dropped. Our own Escape (sent
+            // for Back below) comes back that way when the WebView does not consume it, and taken as Back it would
+            // send Escape again, for ever: 0.3 did that, about 110 times a second, after one press of the DS4's
+            // Share, and the game then took every Start for a held key.
+            if (inGame() && (e.getFlags() & KeyEvent.FLAG_FALLBACK) != 0) {
+                if (e.getAction() == KeyEvent.ACTION_UP) { Log.i(TAG, "fallback Back dropped (a game's unhandled key)"); }
+                return true;
+            }
+            return handleBack(e);
+        }
 
         if (!inGame()) {
             // Our own pages: the activity moves the focus itself (window.spikeNav in spike.js), so that the remote and
@@ -475,9 +485,11 @@ public class MainActivity extends Activity {
     }
 
     // The relay set in the launcher (or by an intent's "relay") goes into the bundled site's config.js. The relay must
-    // list https://appassets.androidplatform.net in its -origins.
+    // list https://appassets.androidplatform.net in its -origins. The page's layout is always 'fill' here: the picture
+    // fills the screen with nothing of the page around it (a TV has no use for the page's header, help or buttons).
     private WebResourceResponse configJs(String asset) throws IOException {
         String js = new String(readAll(getAssets().open(asset)), StandardCharsets.UTF_8);
+        js = js.replaceFirst("layout: 'page'", "layout: 'fill'");
         String relay = prefs.getString("relay", "");
         if (!relay.isEmpty()) {
             js = js.replaceFirst("relay: ''", "relay: " + JSONObject.quote(relay).replace("$", "\\$"));

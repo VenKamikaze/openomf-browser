@@ -131,6 +131,42 @@ body {
   font-size: 1.05rem;
 }
 
+/* ---- layout: 'fill' (config.js): the picture alone, as large as the window allows at 4:3 --------------------------- */
+/* For a window that is the whole screen already (a TV app). The online console floats over the bottom of the picture
+   while it has a room or a ping to show; the tools (Keys, Your files, Full screen) need a pointer, so they go. */
+html.fill, html.fill body { height: 100%; overflow: hidden; background: #000; }
+html.fill body { display: block; margin: 0; padding: 0; min-height: 0; }
+html.fill .mast, html.fill footer, html.fill #testinfo, html.fill #console .tools, html.fill #help { display: none; }
+html.fill main {
+  position: fixed;
+  inset: 0;
+  width: auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+html.fill #stage {
+  width: min(100vw, calc(100vh * 4 / 3));
+  margin: 0;
+  box-shadow: none;
+}
+html.fill #stage::before { display: none; }
+html.fill #console {
+  position: fixed;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  width: min(92vw, 760px);
+  margin: 0;
+  z-index: 20;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  background: rgba(8, 9, 12, .82);
+  backdrop-filter: blur(3px);
+}
+html.fill #console:has(#net.idle):has(#ping[hidden]) { display: none; }
+
 /* ---- The stage: the picture -------------------------------------------------------------------------------------- */
 
 main {

@@ -114,6 +114,8 @@ typedef struct game_state_t {
     bool debugger_render;
 
     controller *menu_ctrl;
+    int menu_last_keyboard; ///< the menu actions the keyboard held at the last menu poll
+    int menu_last_gamepad;  ///< the same for the gamepads
 
     str rectest_failures;
 } game_state;

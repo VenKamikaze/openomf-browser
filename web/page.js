@@ -49,6 +49,10 @@
   var TEST = TEST_ASKED && (LOOPBACK || CONFIG.testMode === true);
   if (TEST_ASKED && !TEST) { console.info('?test=1 is ignored: this page is not served from this machine and config.js does not allow test mode.'); }
   var PERSIST = !(TEST && params.get('persist') === '0');
+  // config.js's layout (with ?test=1 also layout= in the address): 'fill' gives the picture the whole window
+  var LAYOUT = (TEST && params.get('layout')) || CONFIG.layout || 'page';
+  if (LAYOUT === 'fill') { document.documentElement.classList.add('fill'); }
+  else if (LAYOUT !== 'page') { console.warn('config.js: layout is \'page\' or \'fill\', not ' + JSON.stringify(LAYOUT)); }
 
   // ---- The relay --------------------------------------------------------------------------------------
   // Adapted from yquake2-browser web/page.js. The relay is config.js's (OMF_CONFIG.relay), and nothing else: when it
@@ -572,7 +576,16 @@
     if (!AC) { return; }
     try {
       var ctx = new AC();
-      if (ctx.state === 'suspended') { ctx.resume().catch(function () {}); }
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(function () {});
+        // started without a click (a gamepad's button is no user action to the browser): the next key or click wakes it
+        var wake = function () {
+          ctx.resume().then(function () {
+            ['pointerdown', 'keydown'].forEach(function (t) { window.removeEventListener(t, wake, true); });
+          }, function () {});
+        };
+        ['pointerdown', 'keydown'].forEach(function (t) { window.addEventListener(t, wake, true); });
+      }
       Module.SDL2 = Module.SDL2 || {};
       Module.SDL2.audioContext = ctx;
     } catch (e) { console.warn('could not create the audio context in the click:', e); }
@@ -608,6 +621,40 @@
     return true;
   }
   startBtn.addEventListener('click', function () { start(); });
+
+  // ---- A gamepad on the start panel --------------------------------------------------------------------------
+  // A pad's buttons make no key events (the browser gives them to the Gamepad API only), so with nothing but a pad, as
+  // on a TV, nothing could press Start. While the panel is up, a pad with the standard mapping works it: A or Start
+  // presses the focused button (Start if none), the D-pad moves between the panel's buttons. In the game, SDL has the pad.
+  var padHeld = {};
+  function padPress(b) {
+    var list = Array.prototype.filter.call(overlay.querySelectorAll('button, input'), function (el) {
+      return !el.disabled && el.offsetParent !== null;
+    });
+    var i = list.indexOf(document.activeElement);
+    if (b === 0 || b === 9) {
+      var el = i >= 0 ? list[i] : (startBtn.hidden ? list[0] : startBtn);
+      if (!el) { return; }
+      if (el.tagName === 'INPUT') { el.focus(); } else { el.click(); }
+    } else if (list.length) {
+      list[Math.max(0, Math.min(list.length - 1, (i < 0 ? 0 : i) + (b === 12 || b === 14 ? -1 : 1)))].focus();
+    }
+  }
+  function padPanel() {
+    var pads = navigator.getGamepads ? navigator.getGamepads() || [] : [];
+    for (var i = 0; i < pads.length; i++) {
+      var p = pads[i];
+      if (!p || p.mapping !== 'standard') { continue; }
+      for (var k = 0; k < PAD_PANEL_BUTTONS.length; k++) {
+        var b = PAD_PANEL_BUTTONS[k], key = p.index + ':' + b, down = !!(p.buttons[b] && p.buttons[b].pressed);
+        if (down && !padHeld[key] && !running && !overlay.hidden) { padPress(b); }
+        padHeld[key] = down;
+      }
+    }
+    if (running) { setTimeout(padPanel, 500); } else { requestAnimationFrame(padPanel); }
+  }
+  var PAD_PANEL_BUTTONS = [0, 9, 12, 13, 14, 15]; // A, Start, the D-pad
+  requestAnimationFrame(padPanel);
 
   // Online from the start panel: host a room, or join one by its code (vnet's codes: 6 symbols, no I, O, 0 or 1).
   var CODE_RE = /^[A-HJ-NP-Z2-9]{6}$/;

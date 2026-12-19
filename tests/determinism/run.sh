@@ -80,12 +80,14 @@ play() {
 	set -e
 	echo "$status" > "$work/$which/$name.status"
 	# The comparable lines: the trace and the verdicts, without the clock and
-	# the colours, up to the end of the REC (its controllers close; the game
-	# then runs on until it quits, for as long as the wall clock decides).
+	# the colours, up to the end of the REC (its controllers close, or its
+	# match ends: "REC finished"); the game then runs on until it quits, for as
+	# long as the wall clock decides, and an idle tick more or less there once
+	# showed as a difference.
 	sed 's/\x1b\[[0-9;]*m//g' "$dir/log" |
 		grep -E '\[rec\]|RECTEST|REC Assertion' |
 		sed -E 's/^[0-9]{2}:[0-9]{2}:[0-9]{2} +//' |
-		sed '/closing controller/q' > "$work/$which/$name.out" || true
+		sed -E '/closing controller|REC finished/q' > "$work/$which/$name.out" || true
 }
 export -f play
 export work NATIVE_BUILD HEADLESS_BUILD

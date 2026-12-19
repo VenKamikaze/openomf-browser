@@ -1144,12 +1144,7 @@ void lobby_tick(scene *scene, int paused) {
                     game_player_set_ctrl(challengee, net_ctrl);
 
                     // Challengee -- local
-                    settings_keyboard *k = &settings_get()->keys;
-                    if(k->ctrl_type1 == CTRL_TYPE_KEYBOARD) {
-                        _setup_keyboard(scene->gs, player_id, 0);
-                    } else if(k->ctrl_type1 == CTRL_TYPE_GAMEPAD) {
-                        _setup_joystick(scene->gs, player_id, k->joy_name1, k->joy_offset1);
-                    }
+                    setup_local_player(scene->gs, player_id, true);
                     if(!controller_set_delay(game_player_get_ctrl(game_state_get_player(gs, player_id)),
                                              NET_INPUT_DELAY)) {
                         log_error("unable to set network controller delay");
@@ -1324,12 +1319,7 @@ void lobby_tick(scene *scene, int paused) {
                             game_player_set_ctrl(challengee, net_ctrl);
 
                             // Challenger -- local
-                            settings_keyboard *k = &settings_get()->keys;
-                            if(k->ctrl_type1 == CTRL_TYPE_KEYBOARD) {
-                                _setup_keyboard(scene->gs, player_id, 0);
-                            } else if(k->ctrl_type1 == CTRL_TYPE_GAMEPAD) {
-                                _setup_joystick(scene->gs, player_id, k->joy_name1, k->joy_offset1);
-                            }
+                            setup_local_player(scene->gs, player_id, true);
                             if(!controller_set_delay(game_player_get_ctrl(game_state_get_player(gs, player_id)),
                                                      NET_INPUT_DELAY)) {
                                 log_error("unable to set network controller delay");
@@ -1432,12 +1422,7 @@ void lobby_tick(scene *scene, int paused) {
                         game_player_set_ctrl(challengee, net_ctrl);
 
                         // Challengee -- local
-                        settings_keyboard *k = &settings_get()->keys;
-                        if(k->ctrl_type1 == CTRL_TYPE_KEYBOARD) {
-                            _setup_keyboard(scene->gs, player_id, 0);
-                        } else if(k->ctrl_type1 == CTRL_TYPE_GAMEPAD) {
-                            _setup_joystick(scene->gs, player_id, k->joy_name1, k->joy_offset1);
-                        }
+                        setup_local_player(scene->gs, player_id, true);
                         if(!controller_set_delay(game_player_get_ctrl(game_state_get_player(gs, player_id)),
                                                  NET_INPUT_DELAY)) {
                             log_error("unable to set network controller delay");
