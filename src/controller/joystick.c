@@ -298,6 +298,32 @@ void joystick_close(void) {
     SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK);
 }
 
+// The pad that last moved or pressed something in a menu, until a key does (joystick_menu_pad).
+static SDL_GameController *menu_pad;
+#define MENU_INPUT (ACT_Mask_Dirs | ACT_PUNCH | ACT_KICK | ACT_ESC)
+
+void joystick_menu_keyboard_used(void) {
+    menu_pad = NULL;
+}
+
+bool joystick_menu_pad(const char **name, int *offset) {
+    if(menu_pad == NULL || !SDL_GameControllerGetAttached(menu_pad)) {
+        return false;
+    }
+    SDL_JoystickID id = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(menu_pad));
+    for(int i = 0; i < SDL_NumJoysticks(); i++) {
+        if(SDL_JoystickGetDeviceInstanceID(i) == id) {
+            *name = SDL_JoystickNameForIndex(i);
+            if(*name == NULL) {
+                return false;
+            }
+            *offset = joystick_offset(i, *name);
+            return true;
+        }
+    }
+    return false;
+}
+
 void joystick_menu_poll_all(controller *menu_ctrl, ctrl_event **ev) {
     if(vector_size(&every_gamepad) == 0) {
         return;
@@ -314,16 +340,36 @@ void joystick_menu_poll_all(controller *menu_ctrl, ctrl_event **ev) {
     SDL_GameController **gamepad;
     foreach(it, gamepad) {
         k.joy = *gamepad;
+        int before = menu_ctrl->current;
         internal_joystick_poll(&k, menu_ctrl, ev, true);
+        if(menu_ctrl->current & ~before & MENU_INPUT) {
+            menu_pad = *gamepad;
+        }
     }
 }
 
 void joystick_deviceadded(int sdl_joystick_index) {
     SDL_GameController *gamepad = SDL_GameControllerOpen(sdl_joystick_index);
     if(!gamepad) {
+        log_info("Joystick %d added, but it is not a game controller: %s", sdl_joystick_index, SDL_GetError());
         return;
     }
+    // A pad present when the subsystem starts is opened by joystick_init and may be announced again by
+    // SDL_JOYDEVICEADDED: SDL then hands back the same controller. Keep it once, or the menus would see each of its
+    // presses twice (Start toggling the pause menu twice, a direction moving two rows).
+    iterator it;
+    vector_iter_begin(&every_gamepad, &it);
+    SDL_GameController **known;
+    foreach(it, known) {
+        if(*known == gamepad) {
+            SDL_GameControllerClose(gamepad); // drop the reference this open added
+            log_info("Gamepad %d announced again: %s", sdl_joystick_index, SDL_GameControllerName(gamepad));
+            return;
+        }
+    }
     vector_append(&every_gamepad, &gamepad);
+    log_info("Gamepad %d added: %s (%u open)", sdl_joystick_index, SDL_GameControllerName(gamepad),
+             vector_size(&every_gamepad));
 }
 
 void joystick_deviceremoved(int sdl_joystick_instance_id) {
@@ -332,8 +378,12 @@ void joystick_deviceremoved(int sdl_joystick_instance_id) {
         SDL_GameController *gamepad = *(SDL_GameController **)vector_get(&every_gamepad, idx);
         SDL_Joystick *joy = SDL_GameControllerGetJoystick(gamepad);
         if(SDL_JoystickInstanceID(joy) == sdl_joystick_instance_id) {
+            if(menu_pad == gamepad) {
+                menu_pad = NULL;
+            }
             SDL_GameControllerClose(gamepad);
             vector_swapdelete_at(&every_gamepad, idx);
+            log_info("Gamepad removed (instance %d, %u open)", sdl_joystick_instance_id, vector_size(&every_gamepad));
             return;
         }
     }

@@ -267,12 +267,7 @@ void menu_connect_tick(component *c) {
             game_player_set_ctrl(p1, player1_ctrl);
 
             // Player 2 controller -- Local
-            settings_keyboard *k = &settings_get()->keys;
-            if(k->ctrl_type1 == CTRL_TYPE_KEYBOARD) {
-                _setup_keyboard(gs, 1, 0);
-            } else if(k->ctrl_type1 == CTRL_TYPE_GAMEPAD) {
-                _setup_joystick(gs, 1, k->joy_name1, k->joy_offset1);
-            }
+            setup_local_player(gs, 1, true);
             if(!controller_set_delay(game_player_get_ctrl(game_state_get_player(gs, 1)), NET_INPUT_DELAY)) {
                 log_error("unable to set network controller delay");
             }

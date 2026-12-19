@@ -1213,6 +1213,28 @@ int _setup_joystick(game_state *gs, int player_id, const char *joyname, int offs
     return res;
 }
 
+// The local player `player_id` of a game the menus start, with player 1's settings: the gamepad they name, if it is
+// connected; else, with `menu_pad` (the only local player), the pad the menus were last used with, if any (a TV has no
+// keyboard: whoever starts the game with a pad plays with it); else player 1's keys.
+void setup_local_player(game_state *gs, int player_id, bool menu_pad) {
+    settings_keyboard *k = &settings_get()->keys;
+    if(k->ctrl_type1 == CTRL_TYPE_GAMEPAD) {
+        if(_setup_joystick(gs, player_id, k->joy_name1, k->joy_offset1)) {
+            return;
+        }
+        log_info("Player 1's gamepad \"%s\" is not connected", k->joy_name1);
+    }
+    const char *name;
+    int offset;
+    if(menu_pad && joystick_menu_pad(&name, &offset)) {
+        if(_setup_joystick(gs, player_id, name, offset)) {
+            log_info("Player 1 plays with the gamepad the menus were used with: %s", name);
+            return;
+        }
+    }
+    _setup_keyboard(gs, player_id, 0);
+}
+
 static void _setup_rec_controller(game_state *gs, int player_id, sd_rec_file *rec) {
     controller *ctrl = omf_calloc(1, sizeof(controller));
     game_player *player = game_state_get_player(gs, player_id);
@@ -1228,9 +1250,10 @@ void reconfigure_controller(game_state *gs) {
         _setup_keyboard(gs, 0, 0);
     } else if(k->ctrl_type1 == CTRL_TYPE_GAMEPAD) {
         if(!_setup_joystick(gs, 0, k->joy_name1, k->joy_offset1)) {
-            // fallback on the good old keyboard
-            k->ctrl_type1 = CTRL_TYPE_KEYBOARD;
-            reconfigure_controller(gs);
+            // fall back on the good old keyboard for now, but keep the setting: the pad may come later (a browser shows a
+            // pad only once one of its buttons has been pressed on the page), and setup_local_player tries it again
+            log_info("Player 1's gamepad \"%s\" is not connected: the keyboard for now", k->joy_name1);
+            _setup_keyboard(gs, 0, 0);
         }
     }
 
@@ -1270,6 +1293,9 @@ void game_state_menu_poll(game_state *gs, ctrl_event **ev) {
     gs->menu_ctrl->current = 0;
     gs->menu_ctrl->type = CTRL_TYPE_KEYBOARD;
     keyboard_menu_poll(gs->menu_ctrl, ev);
+    if(gs->menu_ctrl->current & (ACT_Mask_Dirs | ACT_PUNCH | ACT_KICK | ACT_ESC)) {
+        joystick_menu_keyboard_used();
+    }
     gs->menu_ctrl->type = CTRL_TYPE_GAMEPAD;
     joystick_menu_poll_all(gs->menu_ctrl, ev);
 }

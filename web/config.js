@@ -25,6 +25,13 @@
 //                page's test hooks on any host, among them args=, which hands the visitor's game any command line. With
 //                false, ?test=1 acts only on a page served from this machine (localhost, 127.x.x.x, ::1:
 //                scripts/serve-wasm.sh and the tests); anywhere else it does nothing, and the console says so once.
+//
+//   layout       'page' (the default): the picture with the page around it, and a button for the browser's full screen.
+//                'fill': the picture alone fills the window, as large as it goes at 4:3, from the start panel on: for a
+//                window that is the whole screen already, such as an app on a TV that shows the page (an Android TV
+//                WebView: tools/android-tv-spike), where no keyboard or mouse can press "Full screen". The online
+//                console (room code, invite link, ping) then shows over the bottom of the picture while it has
+//                something to say; the Keys and Your files sheets are not offered.
 (function () {
   'use strict';
 
@@ -37,6 +44,7 @@
       }
     },
     relay: '',
+    layout: 'page',
     testMode: false
   };
 })();

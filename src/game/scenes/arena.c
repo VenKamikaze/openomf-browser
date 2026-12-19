@@ -1435,9 +1435,13 @@ void arena_input_tick(scene *scene) {
             // toggle menu
             local->menu_visible = !local->menu_visible;
             game_state_set_paused(scene->gs, local->menu_visible);
+            log_info("Pause menu %s (by the %s)", local->menu_visible ? "opened" : "closed",
+                     i->source == CTRL_TYPE_GAMEPAD ? "gamepad" : "keyboard");
         } else if(i->type == EVENT_TYPE_ACTION && local->menu_visible && i->event_data.action != ACT_ESC) {
             // menu events
-            gui_frame_action(local->game_menu, i->event_data.action, i->source);
+            bool handled = gui_frame_action(local->game_menu, i->event_data.action, i->source);
+            log_info("Pause menu action %d from the %s: %s", i->event_data.action,
+                     i->source == CTRL_TYPE_GAMEPAD ? "gamepad" : "keyboard", handled ? "handled" : "not handled");
         }
     }
     controller_free_chain(menu_ev);

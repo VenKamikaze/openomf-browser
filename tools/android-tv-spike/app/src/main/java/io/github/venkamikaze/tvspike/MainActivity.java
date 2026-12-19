@@ -475,9 +475,11 @@ public class MainActivity extends Activity {
     }
 
     // The relay set in the launcher (or by an intent's "relay") goes into the bundled site's config.js. The relay must
-    // list https://appassets.androidplatform.net in its -origins.
+    // list https://appassets.androidplatform.net in its -origins. The page's layout is always 'fill' here: the picture
+    // fills the screen with nothing of the page around it (a TV has no use for the page's header, help or buttons).
     private WebResourceResponse configJs(String asset) throws IOException {
         String js = new String(readAll(getAssets().open(asset)), StandardCharsets.UTF_8);
+        js = js.replaceFirst("layout: 'page'", "layout: 'fill'");
         String relay = prefs.getString("relay", "");
         if (!relay.isEmpty()) {
             js = js.replaceFirst("relay: ''", "relay: " + JSONObject.quote(relay).replace("$", "\\$"));

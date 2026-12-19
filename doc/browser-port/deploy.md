@@ -415,6 +415,10 @@ grep -n "relay:\|testMode:" /var/www/openomf/config.js
   among them `args=`, which hands the visitor's game any command line. With `false`, `?test=1` acts only on a page
   served from the machine itself (`localhost`, `127.x.x.x`, `::1`); on your site it does nothing, and the console says
   "?test=1 is ignored" once. Check it ([Check it](#6-check-it)).
+- `layout`: `'page'` (the default) shows the picture inside the page, with its header, help and full-screen button.
+  `'fill'` shows only the picture, as large as the window allows at 4:3, with the online status over its bottom edge
+  while a room is open: for a kiosk, a TV or an app's web view that has its own full screen (the Android TV spike in
+  `tools/android-tv-spike` sets it). With `?test=1` on a local page, `layout=fill` in the address tries it.
 - `data.assets`: the game data archive the page downloads (`url`, relative to the page, and its pinned `size` and
   `sha256`). Leave it as it is: the page refuses any other file.
 

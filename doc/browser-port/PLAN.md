@@ -564,6 +564,25 @@ Status: **revision 2 (14 Dec 2026); C1 to C7 done (see their implementation note
     - A Release build logs only to `openomf.log`, and the resource path line comes before the log file is opened (section 7). The test reads the file.
     - `--version` exits with status 1 (section 7), so the guide's unpack block does not run it; the test checks its output separately.
 
+### After C7: gamepads and the TV spike (19 Dec 2026)
+
+From the first run of the Android TV spike (`tools/android-tv-spike`, a Shield with a DualShock 4):
+- **Player 1's controller.** Upstream defaults player 1 to the keyboard, so with only a pad the character selection
+  could not be done until the settings named the pad. Now `setup_local_player()` (`game_state.c`) picks: the
+  configured pad if it is connected; otherwise the pad that last moved the menus (`joystick_menu_pad()`), if the
+  menus were last used with a pad and not the keyboard; otherwise the keyboard. Two players on one machine keep
+  upstream's rule for player 1 (the menu pad may be player 2's).
+- **A configured pad that is missing** no longer overwrites the setting with the keyboard (`reconfigure_controller`):
+  on a TV a Bluetooth pad often appears only at its first button press, after the game has started.
+- **A pad registered twice** (SDL's `SDL_CONTROLLERDEVICEADDED` for a pad that is already open) is now kept once;
+  twice, every press would act twice: Start would open and at once close the pause menu, a direction would move two
+  rows. That would explain the user's report (the pause menu opened but nothing could be chosen, then stopped
+  opening), but it did not happen with a scripted pad in Chromium, so the game now logs pads added and removed and
+  the pause menu's actions (with the device they came from) to check it on the TV.
+- **The start panel answers a pad** (A or Start presses the focused button, the D-pad moves between them), and the
+  page's `layout: 'fill'` shows only the picture (deploy.md, section 3).
+- `tests/web/gamepad.js` (`web-gamepad`) covers all of this.
+
 ### Not in this plan
 
 - The browser lobby (D10); spectating over rooms; the modmanager and opus soundtrack mods in the browser.
@@ -650,6 +669,8 @@ Each commit was verified with a native Debug build (GCC, `-Werror`) and `openomf
     subdirectory, so `openomf.conf` and the state files land directly in, for example, `~/.config`.
   - `resource_path_init()` logs the config, state and resource paths before `main()` opens the log file, and a Release
     build has no other log target, so its `openomf.log` never says where the game looked for its files.
+- After C7 (gamepads): keeping a configured but missing pad in the settings; registering a re-announced pad once;
+  player 1 playing with the pad the menus were used with when no pad is configured.
 - From C3: the index buffer instead of `glMultiDrawArrays` (GL ES and WebGL have no multidraw; native output identical); `--snapshot` with the fixed seeds as a rendering-test aid; and the `texture_size` uniform that `none.frag` and `bilinear.frag` do not use, which makes `bind_uniform_2f` log an error at every start.
 
 ## 8. Open questions

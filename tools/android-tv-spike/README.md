@@ -59,12 +59,32 @@ default remap, `native`.
   - Share arrives as `KEYCODE_BACK`. Clicking the touchpad arrives as `BUTTON_SELECT` from a separate "Touchpad" device,
     then a `MENU` fallback. Only that one makes a DOM key, and it is "Unidentified".
 - **The remap gets the game playable:** with `native`, OpenOMF played well with one DS4.
+- **With `off`, OpenOMF plays with the pad itself** (through the Gamepad API), with three problems:
+  1. Player 1 stayed on the keyboard until the game's input settings named the pad ("joystick 1"); until then the
+     character selection of a one-player game did not answer.
+  2. Start opened the pause menu, but nothing in it could be chosen. After a few openings, Start stopped opening it.
+  3. There was no way to fill the screen.
 - **Not yet known:**
   - the Shield remote (none of its keys are in this log);
-  - the `js` and `off` remaps in the game;
-  - OpenOMF using the pad itself, through the Gamepad API, with `off`;
-  - the relay test;
-  - full screen.
+  - the `js` remap in the game;
+  - the relay test.
+
+## Changes in 0.3
+
+For the three problems above (the game's changes are in `doc/browser-port/PLAN.md`, "After C7"):
+
+1. **Player 1 plays with the pad the menus were used with** when no pad is configured, so with `off` the pad works
+   from the start. A pad set in the game's settings still wins, and a configured pad that has not appeared yet (a
+   Bluetooth pad often wakes only at its first press) no longer resets the setting to the keyboard.
+2. **The pause menu:** it could not be reproduced with a scripted pad in Chromium. A pad announced twice is now
+   kept once (twice, Start would open and close the menu in one press). The game also logs what it needs to settle
+   it: run the log below, open the pause menu and try to choose something, and send the lines with `Gamepad` and
+   `Pause menu` in them.
+3. **The game fills the screen:** the app serves OpenOMF's `config.js` with `layout: 'fill'`, so the page shows only
+   the picture, as large as 4:3 allows. The app itself is already full screen.
+
+Also, on the start panel a pad's A or Start presses Start (with `off`, the WebView gives the page no keys for it).
+With the remap at `native` or `js` the pad is taken by the app and the game sees keys instead, as in 0.2.
 
 ## Install on the Shield
 
@@ -110,9 +130,10 @@ adb logcat -s TvSpike:V chromium:V | tee spike-logcat.txt
    - Start a one-player fight. A or X punches, B or Y kicks.
    - Select or Play/Pause should toggle full screen (F11).
    - **Hold Back** to return to the launcher.
-3. **OpenOMF, remap `js`**, then **`off`**. Repeat step 2 with each. With `off` the game sees only what the WebView
-   makes of the pad. If the Gamepad API works, OpenOMF's own gamepad support may pick it up: set it as player 1's
-   controller in the game's input settings.
+3. **OpenOMF, remap `off`** (the one to use for OpenOMF from 0.3), then **`js`**. Repeat step 2 with each. With
+   `off` the game reads the pad itself through the Gamepad API: A or Start on the page's Start, then the pad plays as
+   player 1 with no settings to change. Its controls are the game's own (A punches, B kicks, Start pauses). In a
+   fight, press Start for the pause menu and choose RETURN TO GAME with A, then open and close it a few times.
 4. **Online (optional).** Type the relay in the launcher, as `wss://HOST/vnet`, and choose Save. The relay must list
    the app's origin, for example `-origins https://appassets.androidplatform.net,https://your.site`. On the TV, run
    the diagnostics' "Relay test". Then host a room in OpenOMF on the TV and join it from a desktop browser with the

@@ -18,12 +18,7 @@ void mainmenu_1v1(component *c, void *userdata) {
     scene *s = userdata;
 
     // Set up controllers
-    settings_keyboard *k = &settings_get()->keys;
-    if(k->ctrl_type1 == CTRL_TYPE_KEYBOARD) {
-        _setup_keyboard(s->gs, 0, 0);
-    } else if(k->ctrl_type1 == CTRL_TYPE_GAMEPAD) {
-        _setup_joystick(s->gs, 0, k->joy_name1, k->joy_offset1);
-    }
+    setup_local_player(s->gs, 0, true);
 
     chr_score_set_difficulty(game_player_get_score(game_state_get_player(s->gs, 0)),
                              settings_get()->gameplay.difficulty);
@@ -46,11 +41,7 @@ void mainmenu_1v2(component *c, void *userdata) {
     scene *s = userdata;
 
     settings_keyboard *k = &settings_get()->keys;
-    if(k->ctrl_type1 == CTRL_TYPE_KEYBOARD) {
-        _setup_keyboard(s->gs, 0, 0);
-    } else if(k->ctrl_type1 == CTRL_TYPE_GAMEPAD) {
-        _setup_joystick(s->gs, 0, k->joy_name1, k->joy_offset1);
-    }
+    setup_local_player(s->gs, 0, false); // player 2's pad may be the one used in the menus
 
     if(k->ctrl_type2 == CTRL_TYPE_KEYBOARD) {
         _setup_keyboard(s->gs, 1, 1);
@@ -94,6 +85,7 @@ void mainmenu_mechlab(component *c, void *userdata) {
     sd_pilot_free(p2->pilot);
     omf_free(p2->pilot);
     p2->pilot = NULL;
+    setup_local_player(s->gs, 0, true);
     game_state_set_next(s->gs, SCENE_MECHLAB);
 }
 

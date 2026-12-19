@@ -66,6 +66,7 @@ steps=(
 	"net-ip|native slow|tests/net/test-fight.sh ip"
 	"web-singleplayer|browser|node tests/web/singleplayer.js"
 	"web-page|browser|node tests/web/page.js"
+	"web-gamepad|browser|node tests/web/gamepad.js"
 	"web-render|browser|node tests/web/render.js"
 	"web-fullscreen|browser|fullscreen_run"
 	"web-lighthouse|browser|tests/web/lighthouse.sh"
