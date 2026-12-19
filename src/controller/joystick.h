@@ -36,6 +36,12 @@ void joystick_menu_poll_all(controller *menu_ctrl, ctrl_event **ev);
 bool joystick_menu_pad(const char **name, int *offset);
 // A key was used in a menu: joystick_menu_pad has no pad until a pad is used again.
 void joystick_menu_keyboard_used(void);
+// The pad behind a controller made by joystick_create, or NULL (another kind, or no pad could be opened).
+SDL_GameController *joystick_controller_pad(controller *ctrl);
+// The menus' pad itself (see joystick_menu_pad), or NULL.
+SDL_GameController *joystick_menu_pad_ref(void);
+// A connected gamepad other than `not_this` (NULL: any), as the name and offset _setup_joystick takes.
+bool joystick_other_pad(SDL_GameController *not_this, const char **name, int *offset);
 void joystick_deviceadded(int sdl_joystick_index);
 void joystick_deviceremoved(int sdl_joystick_instance_id);
 

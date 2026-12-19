@@ -40,14 +40,7 @@ void mainmenu_1v1(component *c, void *userdata) {
 void mainmenu_1v2(component *c, void *userdata) {
     scene *s = userdata;
 
-    settings_keyboard *k = &settings_get()->keys;
-    setup_local_player(s->gs, 0, false); // player 2's pad may be the one used in the menus
-
-    if(k->ctrl_type2 == CTRL_TYPE_KEYBOARD) {
-        _setup_keyboard(s->gs, 1, 1);
-    } else if(k->ctrl_type2 == CTRL_TYPE_GAMEPAD) {
-        _setup_joystick(s->gs, 1, k->joy_name2, k->joy_offset2);
-    }
+    setup_local_players(s->gs);
 
     chr_score_set_difficulty(game_player_get_score(game_state_get_player(s->gs, 0)), AI_DIFFICULTY_CHAMPION);
     chr_score_set_difficulty(game_player_get_score(game_state_get_player(s->gs, 1)), AI_DIFFICULTY_CHAMPION);

@@ -36,6 +36,7 @@
 #include "video/vga_state.h"
 #include "video/video.h"
 #include <SDL.h>
+#include <inttypes.h>
 #include <limits.h>
 #include <math.h>
 #include <stdlib.h>
@@ -291,6 +292,8 @@ int game_state_create(game_state *gs, const engine_init_flags *init_flags) {
     gs->hide_ui = false;
     gs->menu_ctrl = omf_calloc(1, sizeof(controller));
     controller_init(gs->menu_ctrl, gs);
+    gs->menu_last_keyboard = 0;
+    gs->menu_last_gamepad = 0;
 
     gs->sc = omf_calloc(1, sizeof(scene));
     gs->clones = omf_calloc(1, sizeof(int));
@@ -1213,26 +1216,63 @@ int _setup_joystick(game_state *gs, int player_id, const char *joyname, int offs
     return res;
 }
 
-// The local player `player_id` of a game the menus start, with player 1's settings: the gamepad they name, if it is
-// connected; else, with `menu_pad` (the only local player), the pad the menus were last used with, if any (a TV has no
-// keyboard: whoever starts the game with a pad plays with it); else player 1's keys.
-void setup_local_player(game_state *gs, int player_id, bool menu_pad) {
+// Player 1 of a game the menus start, as local player `player_id`: the gamepad player 1's settings name, if it is
+// connected; else, with `menu_pad`, the pad the menus were last used with, unless it is `taken` (a TV has no keyboard:
+// whoever starts the game with a pad plays with it); else player 1's keys. Returns whether that pad was the menus'.
+static bool setup_player1(game_state *gs, int player_id, bool menu_pad, SDL_GameController *taken) {
     settings_keyboard *k = &settings_get()->keys;
     if(k->ctrl_type1 == CTRL_TYPE_GAMEPAD) {
         if(_setup_joystick(gs, player_id, k->joy_name1, k->joy_offset1)) {
-            return;
+            return false;
         }
         log_info("Player 1's gamepad \"%s\" is not connected", k->joy_name1);
     }
     const char *name;
     int offset;
-    if(menu_pad && joystick_menu_pad(&name, &offset)) {
+    if(menu_pad && joystick_menu_pad_ref() != taken && joystick_menu_pad(&name, &offset)) {
         if(_setup_joystick(gs, player_id, name, offset)) {
             log_info("Player 1 plays with the gamepad the menus were used with: %s", name);
-            return;
+            return true;
         }
     }
     _setup_keyboard(gs, player_id, 0);
+    return false;
+}
+
+void setup_local_player(game_state *gs, int player_id, bool menu_pad) {
+    setup_player1(gs, player_id, menu_pad, NULL);
+}
+
+// Two players on this machine (ONE ON ONE, TWO PLAYER GAME):
+//   - player 2's gamepad from the settings, if it is connected;
+//   - player 1 as setup_local_player has it (the menus' pad when no pad is set, if player 2 does not have it);
+//   - else player 2: when player 1 plays with a pad and player 2's pad is set but missing, or player 1 got the menus'
+//     pad, another connected pad (on a TV, the second pad plays without settings); else player 2's keys.
+// A player never keeps a gamepad controller with no pad behind it: such a controller says "closed" at its first poll,
+// and the character selection took that as leaving (back to the main menu at once).
+void setup_local_players(game_state *gs) {
+    settings_keyboard *k = &settings_get()->keys;
+    SDL_GameController *pad2 = NULL;
+    if(k->ctrl_type2 == CTRL_TYPE_GAMEPAD) {
+        if(_setup_joystick(gs, 1, k->joy_name2, k->joy_offset2)) {
+            pad2 = joystick_controller_pad(game_player_get_ctrl(game_state_get_player(gs, 1)));
+        } else {
+            log_info("Player 2's gamepad \"%s\" is not connected", k->joy_name2);
+        }
+    }
+    bool menus_pad = setup_player1(gs, 0, true, pad2);
+    if(pad2 != NULL) {
+        return;
+    }
+    SDL_GameController *pad1 = joystick_controller_pad(game_player_get_ctrl(game_state_get_player(gs, 0)));
+    const char *name;
+    int offset;
+    if(pad1 != NULL && (k->ctrl_type2 == CTRL_TYPE_GAMEPAD || menus_pad) && joystick_other_pad(pad1, &name, &offset) &&
+       _setup_joystick(gs, 1, name, offset)) {
+        log_info("Player 2 plays with the other gamepad: %s", name);
+        return;
+    }
+    _setup_keyboard(gs, 1, 1);
 }
 
 static void _setup_rec_controller(game_state *gs, int player_id, sd_rec_file *rec) {
@@ -1250,8 +1290,8 @@ void reconfigure_controller(game_state *gs) {
         _setup_keyboard(gs, 0, 0);
     } else if(k->ctrl_type1 == CTRL_TYPE_GAMEPAD) {
         if(!_setup_joystick(gs, 0, k->joy_name1, k->joy_offset1)) {
-            // fall back on the good old keyboard for now, but keep the setting: the pad may come later (a browser shows a
-            // pad only once one of its buttons has been pressed on the page), and setup_local_player tries it again
+            // fall back on the good old keyboard for now, but keep the setting: the pad may come later (a browser shows
+            // a pad only once one of its buttons has been pressed on the page), and setup_local_player tries it again
             log_info("Player 1's gamepad \"%s\" is not connected: the keyboard for now", k->joy_name1);
             _setup_keyboard(gs, 0, 0);
         }
@@ -1289,15 +1329,26 @@ void game_state_init_demo(game_state *gs) {
 }
 
 void game_state_menu_poll(game_state *gs, ctrl_event **ev) {
-    gs->menu_ctrl->last = gs->menu_ctrl->current;
-    gs->menu_ctrl->current = 0;
-    gs->menu_ctrl->type = CTRL_TYPE_KEYBOARD;
-    keyboard_menu_poll(gs->menu_ctrl, ev);
-    if(gs->menu_ctrl->current & (ACT_Mask_Dirs | ACT_PUNCH | ACT_KICK | ACT_ESC)) {
+    // The keyboard and the gamepads are debounced each against its own previous state, not against each other's: a
+    // key that stays down (or that the platform keeps sending, as a TV app's Back once did with Escape) must not make
+    // a pad's press of the same action look like a repeat, nor a held pad button the keyboard's.
+    controller *c = gs->menu_ctrl;
+    c->last = gs->menu_last_keyboard;
+    c->current = 0;
+    c->type = CTRL_TYPE_KEYBOARD;
+    keyboard_menu_poll(c, ev);
+    int keyboard = c->current;
+    if(keyboard & (ACT_Mask_Dirs | ACT_PUNCH | ACT_KICK | ACT_ESC)) {
         joystick_menu_keyboard_used();
     }
-    gs->menu_ctrl->type = CTRL_TYPE_GAMEPAD;
-    joystick_menu_poll_all(gs->menu_ctrl, ev);
+    c->last = gs->menu_last_gamepad;
+    c->current = 0;
+    c->type = CTRL_TYPE_GAMEPAD;
+    joystick_menu_poll_all(c, ev);
+    int gamepad = c->current;
+    gs->menu_last_keyboard = keyboard;
+    gs->menu_last_gamepad = gamepad;
+    c->last = c->current = keyboard | gamepad;
 }
 
 void game_state_free(game_state *gs) {
@@ -1488,6 +1539,9 @@ bool game_state_hars_are_alive(game_state *gs) {
 
 void game_state_rec_finished(game_state *gs) {
     assert(is_rec_playback(gs));
+    // The REC is over at this tick; the game may run a few more until the scene change, as many as the wall clock
+    // allows (tests/determinism/run.sh compares the traces up to this line).
+    log_trace(TRACE_REC, "REC finished at tick %" PRIu32, gs->tick);
 
     unsigned int const next_rec_id = gs->rec_playback_id + 1;
     if(next_rec_id >= gs->init_flags->playback) {

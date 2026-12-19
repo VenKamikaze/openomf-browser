@@ -189,7 +189,17 @@ public class MainActivity extends Activity {
         int code = e.getKeyCode();
         logKey(e);
 
-        if (code == KeyEvent.KEYCODE_BACK) { return handleBack(e); }
+        if (code == KeyEvent.KEYCODE_BACK) {
+            // In a game, a Back that Android made from a key the page left unhandled is dropped. Our own Escape (sent
+            // for Back below) comes back that way when the WebView does not consume it, and taken as Back it would
+            // send Escape again, for ever: 0.3 did that, about 110 times a second, after one press of the DS4's
+            // Share, and the game then took every Start for a held key.
+            if (inGame() && (e.getFlags() & KeyEvent.FLAG_FALLBACK) != 0) {
+                if (e.getAction() == KeyEvent.ACTION_UP) { Log.i(TAG, "fallback Back dropped (a game's unhandled key)"); }
+                return true;
+            }
+            return handleBack(e);
+        }
 
         if (!inGame()) {
             // Our own pages: the activity moves the focus itself (window.spikeNav in spike.js), so that the remote and

@@ -83,7 +83,26 @@ For the three problems above (the game's changes are in `doc/browser-port/PLAN.m
 3. **The game fills the screen:** the app serves OpenOMF's `config.js` with `layout: 'fill'`, so the page shows only
    the picture, as large as 4:3 allows. The app itself is already full screen.
 
-Also, on the start panel a pad's A or Start presses Start (with `off`, the WebView gives the page no keys for it).
+## Changes in 0.5
+
+From the two-pad log: TWO PLAYER GAME showed the character selection for an instant and went back to the main menu.
+OpenOMF's input menu saved "JOYSTICK 2" under a different name from the one it looks the pad up by, so player 2's
+pad was never found, and a player with a pad that is not there makes the selection close at once. Now player 2 always
+gets a working controller: the pad set for player 2 if it is found; else, when player 1 plays with a pad, the other
+pad (so with two pads, TWO PLAYER GAME needs no settings); else player 2's keys. Your saved setting works as it is.
+
+## Changes in 0.4
+
+From the 0.3 log: choosing in the pause menu worked. VIDEO OPTIONS and HELP do nothing in OpenOMF itself (upstream
+has no action behind them, with a keyboard too). After one press of Share, the app looped: Share is Back, the app
+sends Escape for it, the WebView left that Escape unhandled, Android turned it into a fallback Back, and the app sent
+Escape again, some 110 times a second until the app was closed. The game took Escape as held, and every Start as a
+repeat of it. Now the app drops fallback Backs in a game (logcat says "fallback Back dropped" once per press), and
+the game no longer lets the keyboard's keys and the pad's buttons block each other.
+
+## Also in 0.3
+
+On the start panel a pad's A or Start presses Start (with `off`, the WebView gives the page no keys for it).
 With the remap at `native` or `js` the pad is taken by the app and the game sees keys instead, as in 0.2.
 
 ## Install on the Shield

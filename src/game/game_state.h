@@ -64,6 +64,7 @@ void _setup_keyboard(game_state *gs, int player_id, int control_id);
 void _setup_ai(game_state *gs, int player_id);
 int _setup_joystick(game_state *gs, int player_id, const char *joyname, int offset);
 void setup_local_player(game_state *gs, int player_id, bool menu_pad);
+void setup_local_players(game_state *gs);
 void reconfigure_controller(game_state *gs);
 
 void game_state_menu_poll(game_state *gs, ctrl_event **ev);

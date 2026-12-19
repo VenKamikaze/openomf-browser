@@ -579,6 +579,25 @@ From the first run of the Android TV spike (`tools/android-tv-spike`, a Shield w
   rows. That would explain the user's report (the pause menu opened but nothing could be chosen, then stopped
   opening), but it did not happen with a scripted pad in Chromium, so the game now logs pads added and removed and
   the pause menu's actions (with the device they came from) to check it on the TV.
+- **The pause menu, settled by the TV's log (0.4).** Choosing in it worked; VIDEO OPTIONS and HELP do nothing
+  because upstream has no action behind them (`arena.c` creates them with a NULL callback). Start stopped working
+  after the DS4's Share: the app turned Share (Back) into Escape, the WebView left that Escape unhandled, Android made
+  a fallback Back of it, and the app sent Escape again, about 110 times a second for good. The game debounced the
+  keyboard and the pads together, so with Escape always "held" every Start looked like a repeat. Fixed twice: the
+  app drops fallback Backs in a game, and `game_state_menu_poll` debounces the keyboard and the pads each against its
+  own previous state (`menu_last_keyboard`, `menu_last_gamepad`).
+- **Two players with two pads (0.5).** From the TV's second log: TWO PLAYER GAME opened the character selection and
+  closed it at once. The input menu's JOYSTICK 2 saved SDL's game-controller name ("Standard Gamepad") where
+  JOYSTICK 1 and the lookup use the joystick name, so player 2's pad was never found (upstream: `menu_input.c`); and
+  `_setup_joystick` then leaves a controller with no pad, whose first poll says "closed", which the selection takes
+  as leaving. Now JOYSTICK 2 saves the joystick name, and `setup_local_players()` (`game_state.c`) never leaves a
+  player without a working controller: player 2's set pad if connected; player 1 as before (the menus' pad unless it
+  is player 2's); else player 2 takes another connected pad when player 1 is on a pad and player 2's pad was set or
+  player 1 got the menus' pad (a TV: two pads play with no settings), else player 2's keys.
+- **The determinism check** compares the traces up to "REC finished" (a new trace line where the REC ends), as it
+  already did up to "closing controller": a REC that ends with its match (JAG-DESTRUCT) let the game run idle ticks
+  until the scene change, as many as the wall clock allowed, and one more idle state hash in the wasm showed as a
+  difference twice in nine runs.
 - **The start panel answers a pad** (A or Start presses the focused button, the D-pad moves between them), and the
   page's `layout: 'fill'` shows only the picture (deploy.md, section 3).
 - `tests/web/gamepad.js` (`web-gamepad`) covers all of this.
@@ -670,7 +689,9 @@ Each commit was verified with a native Debug build (GCC, `-Werror`) and `openomf
   - `resource_path_init()` logs the config, state and resource paths before `main()` opens the log file, and a Release
     build has no other log target, so its `openomf.log` never says where the game looked for its files.
 - After C7 (gamepads): keeping a configured but missing pad in the settings; registering a re-announced pad once;
-  player 1 playing with the pad the menus were used with when no pad is configured.
+  player 1 playing with the pad the menus were used with when no pad is configured; debouncing the menus' keyboard
+  and pads apart; JOYSTICK 2 saving the joystick name (a plain bug: a pad set as player 2's was never found when its
+  two SDL names differ), and never leaving a player with a gamepad controller that has no pad.
 - From C3: the index buffer instead of `glMultiDrawArrays` (GL ES and WebGL have no multidraw; native output identical); `--snapshot` with the fixed seeds as a rendering-test aid; and the `texture_size` uniform that `none.frag` and `bilinear.frag` do not use, which makes `bind_uniform_2f` log an error at every start.
 
 ## 8. Open questions

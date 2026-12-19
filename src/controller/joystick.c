@@ -306,11 +306,12 @@ void joystick_menu_keyboard_used(void) {
     menu_pad = NULL;
 }
 
-bool joystick_menu_pad(const char **name, int *offset) {
-    if(menu_pad == NULL || !SDL_GameControllerGetAttached(menu_pad)) {
+// The name and offset that _setup_joystick (joystick_name_to_id) finds `pad` by.
+static bool pad_name_offset(SDL_GameController *pad, const char **name, int *offset) {
+    if(pad == NULL || !SDL_GameControllerGetAttached(pad)) {
         return false;
     }
-    SDL_JoystickID id = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(menu_pad));
+    SDL_JoystickID id = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad));
     for(int i = 0; i < SDL_NumJoysticks(); i++) {
         if(SDL_JoystickGetDeviceInstanceID(i) == id) {
             *name = SDL_JoystickNameForIndex(i);
@@ -322,6 +323,33 @@ bool joystick_menu_pad(const char **name, int *offset) {
         }
     }
     return false;
+}
+
+bool joystick_menu_pad(const char **name, int *offset) {
+    return pad_name_offset(menu_pad, name, offset);
+}
+
+SDL_GameController *joystick_controller_pad(controller *ctrl) {
+    if(ctrl == NULL || ctrl->poll_fun != joystick_poll || ctrl->data == NULL) {
+        return NULL;
+    }
+    return ((joystick *)ctrl->data)->joy;
+}
+
+bool joystick_other_pad(SDL_GameController *not_this, const char **name, int *offset) {
+    iterator it;
+    vector_iter_begin(&every_gamepad, &it);
+    SDL_GameController **gamepad;
+    foreach(it, gamepad) {
+        if(*gamepad != not_this && pad_name_offset(*gamepad, name, offset)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+SDL_GameController *joystick_menu_pad_ref(void) {
+    return menu_pad;
 }
 
 void joystick_menu_poll_all(controller *menu_ctrl, ctrl_event **ev) {
