@@ -1,0 +1,168 @@
+# Android TV spike: WebView and input
+
+A throwaway APK that answers one question before any real Android TV work starts: **can a plain Android WebView run
+the browser ports on an NVIDIA Shield, and how do the Shield remote and a gamepad reach the game?**
+
+It is one full-screen WebView with three things in it:
+
+- **A launcher** (`assets/www/launcher.html`). From it you can run the diagnostics, play the bundled OpenOMF, give
+  OpenOMF a relay, or open any other port by URL (yquake2-browser, say). It also switches the gamepad remap.
+- **A diagnostics page** (`assets/www/diag.html`). It checks:
+  - WebGL2 (renderer, an ESSL 3.00 shader, float targets);
+  - WebAssembly, including a real compile of `openomf.wasm`;
+  - IndexedDB (8 MB) and the storage quota;
+  - audio without a click, and its latency;
+  - WebSocket and WebTransport to your relay;
+  - the Gamepad API, Keyboard Lock, full screen, workers, `DecompressionStream`, and the pointer media queries;
+  - the frame rate over 5 s.
+
+  It shows every Android key and stick event next to the DOM key event it turns into. It then saves a JSON report.
+- **The OpenOMF site** from `build-web/site`, bundled. It plays with no server and no network, except for online
+  play.
+
+The pages are served at `https://appassets.androidplatform.net/`, a secure origin intercepted by the app (no server,
+no `file://`). That gives IndexedDB, streaming WebAssembly and WebTransport the same footing as on a real site.
+
+## What it should tell us
+
+| Question | Where to look |
+|---|---|
+| Does WebView expose the Gamepad API (and the `gamepadconnected` event)? | Diagnostics, "Gamepad API" panel |
+| What does each remote and controller button become in a page: a DOM key, or nothing? | Diagnostics, "What each button becomes in the page" |
+| Which remap does OpenOMF accept: `native` (Android key events into the WebView) or `js` (DOM key events in the page)? | Play OpenOMF with each |
+| WebGL2 and 60 fps on the Tegra X1? | Diagnostics, "Web platform" and "Frame rate" |
+| Does audio start without a click, and with what latency? | Diagnostics, "Audio"; the "Test tone" button |
+| Does WebTransport work in WebView, or does it fall back to WebSocket? | Diagnostics, "Relay test" (set a relay in the launcher first) |
+| Does element full screen work (`onShowCustomView`)? | Diagnostics, "Full screen" button; F11 in OpenOMF |
+
+## Install on the Shield
+
+1. **Turn on developer options.** On the Shield, go to Settings → Device Preferences → About and select **Build** 7
+   times. Then turn on Settings → Device Preferences → Developer options → **Network debugging** (or **USB debugging**
+   with a USB cable).
+2. **Install the APK** from a computer on the same network (Arch: `pacman -S android-tools`):
+
+   ```sh
+   adb connect SHIELD_IP:5555        # accept the prompt on the TV the first time
+   adb install -r app-debug.apk
+   ```
+
+   Without adb: copy the APK to the Shield (a USB stick, or a "send files" app). Then open it with a file manager and
+   allow that app to install unknown apps.
+3. **Start it** from the apps row ("Browser ports TV spike"), or run:
+
+   ```sh
+   adb shell am start -n io.github.venkamikaze.tvspike/.MainActivity
+   ```
+
+The APK is signed with a debug key. An APK built on another machine has another key: `adb uninstall
+io.github.venkamikaze.tvspike` first.
+
+## Test steps
+
+Keep a log running on the computer the whole time:
+
+```sh
+adb logcat -s TvSpike:V chromium:V | tee spike-logcat.txt
+```
+
+1. **Diagnostics.** Choose "Run the diagnostics" and wait about 10 s for the checks and the frame-rate test. Then:
+   - Press every button on the remote and on the controller: A, B, X, Y, the D-pad, both sticks (move and click), the
+     shoulders and triggers, Start, Back, Home and Play/Pause. Note what the right-hand panels show.
+   - Choose "Test tone": do you hear it? Choose "Full screen": does it change anything?
+   - Choose "Save report". **Back** returns to the launcher.
+2. **OpenOMF, remap `native`.** In the launcher, set "Gamepad to keys" to `native`, then choose "Play OpenOMF". Press
+   Select or A on Start. In the game:
+   - Move through the menus with the D-pad and the left stick. A selects; Back and Start are Escape (back).
+   - Start a one-player fight. A or X punches, B or Y kicks.
+   - Select or Play/Pause should toggle full screen (F11).
+   - **Hold Back** to return to the launcher.
+3. **OpenOMF, remap `js`**, then **`off`**. Repeat step 2 with each. With `off` the game sees only what the WebView
+   makes of the pad. If the Gamepad API works, OpenOMF's own gamepad support may pick it up: set it as player 1's
+   controller in the game's input settings.
+4. **Online (optional).** Type the relay in the launcher, as `wss://HOST/vnet`, and choose Save. The relay must list
+   the app's origin, for example `-origins https://appassets.androidplatform.net,https://your.site`. On the TV, run
+   the diagnostics' "Relay test". Then host a room in OpenOMF on the TV and join it from a desktop browser with the
+   room code.
+5. **Another port (optional).** Type its URL in "Another port" (for example your yquake2-browser site) and choose
+   Open. The same remap and Back handling apply.
+6. **Relaunch.** Leave the app and start it again, then play OpenOMF: it should not download or unpack the game
+   data again (IndexedDB kept it).
+
+## What to send back
+
+- The report:
+
+  ```sh
+  adb pull /sdcard/Android/data/io.github.venkamikaze.tvspike/files/spike-report.json
+  ```
+
+  It holds the device, the checks, the frame rate, the button table, the gamepads seen and the last few hundred
+  events.
+- `spike-logcat.txt`.
+- For each remap mode (`native`, `js`, `off`), what worked in OpenOMF: the menus, the fight, Escape, full screen,
+  and any stuck or doubled keys.
+- Whether the sound played, and whether the game ran smoothly.
+
+To look inside the WebView while it runs, start Chrome on the computer (connected over adb) and open
+`chrome://inspect`. Then select the page and inspect it. In its console, `spikeReport` is the diagnostics report.
+
+## Handy commands
+
+```sh
+# open a URL or a page directly (url, relay and remap are saved like the launcher's settings)
+adb shell am start -n io.github.venkamikaze.tvspike/.MainActivity --es url /diag.html
+adb shell am start -n io.github.venkamikaze.tvspike/.MainActivity --es remap js --es url /openomf/index.html
+adb shell am start -n io.github.venkamikaze.tvspike/.MainActivity --es relay wss://HOST/vnet
+# send a key from the computer (BUTTON_A is 96, BACK 4, DPAD_CENTER 23)
+adb shell input keyevent 96
+```
+
+## The remap
+
+| Controller or remote | Becomes (OpenOMF player 1's default keys) |
+|---|---|
+| D-pad, left stick, hat | the arrows |
+| A, X, D-pad centre | Return (punch; select in menus) |
+| B, Y | Right Shift (kick) |
+| Start, Menu | Escape (the game's menu) |
+| Select, Play/Pause | F11 (the page's full screen) |
+| Back (short) | Escape in a game; back to the launcher from the diagnostics; leave from the launcher |
+| Back (held 0.8 s) | back to the launcher, from anywhere |
+
+The remap applies only in games, not on the launcher or the diagnostics page. On the launcher, A selects. The
+diagnostics page sees the raw events, so its table shows what the WebView does by itself.
+
+## Build it
+
+The APK bundles the OpenOMF site from `build-web/site`, so run `scripts/build-wasm.sh` first. Another build can be
+given as `OMF_SITE=DIR`. Without one, the launcher says the game is not bundled.
+
+```sh
+cd tools/android-tv-spike
+echo "sdk.dir=$HOME/Android/Sdk" > local.properties   # or export ANDROID_HOME
+./gradlew assembleDebug                               # app/build/outputs/apk/debug/app-debug.apk
+```
+
+It needs:
+
+- JDK 17 or newer;
+- Android SDK platform 35 and build-tools 35.0.0. With `sdkmanager`:
+  `sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"`.
+
+The Gradle wrapper fetches Gradle 8.14.3, and the build uses no libraries beyond the Android SDK.
+
+## Limits
+
+- **This is a spike.** Its findings decide between the routes below; it is not a product.
+- **The `AndroidSpike` bridge** is reachable only from the launcher and the diagnostics page. The bridge object is
+  present on other pages, but it refuses them.
+- **Mixed content is allowed**, so a LAN relay at `ws://` works from the https origin.
+- **Not tested on a device here.** The container has no KVM for an emulator. The pages were checked in desktop
+  Chromium at the Shield's 960×540 CSS viewport (DPR 2), and the APK was checked with `aapt2`, `apksigner` and
+  lint. The device test is yours.
+
+The routes it decides between:
+
+- **Route A:** a WebView app like this one, for all the browser ports.
+- **Route B:** native SDL Android builds (OpenOMF first: its GLES3 and vnet UDP work is done).

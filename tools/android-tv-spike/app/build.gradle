@@ -1,0 +1,58 @@
+// The Android TV spike: a WebView shell that tests what the browser ports need on Android TV (NVIDIA Shield).
+// No dependencies beyond the Android SDK.
+
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'io.github.venkamikaze.tvspike'
+    compileSdk 35
+    buildToolsVersion '35.0.0'
+
+    defaultConfig {
+        applicationId 'io.github.venkamikaze.tvspike'
+        minSdk 24          // Android 7; the Shield runs Android 11
+        targetSdk 35
+        versionCode 1
+        versionName '0.1-spike'
+    }
+
+    buildTypes {
+        debug {
+            // the debug key Gradle makes: enough for sideloading
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    sourceSets {
+        main {
+            // the OpenOMF browser build, bundled as www/openomf/ (copied by bundleOpenOMF)
+            assets.srcDirs += ["$buildDir/generated/omf-assets"]
+        }
+    }
+
+    // stored, not deflated: the asset server then gives the page a Content-Length (its download progress), and the
+    // zip is compressed already
+    androidResources {
+        noCompress 'zip', 'wasm', 'data'
+    }
+}
+
+// The OpenOMF site (scripts/build-wasm.sh output) goes into the APK, so the game can be tried with no web server.
+// OMF_SITE=DIR chooses another build; without one the launcher says the game is not bundled.
+def omfSite = file(System.getenv('OMF_SITE') ?: "$rootDir/../../build-web/site")
+tasks.register('bundleOpenOMF', Sync) {
+    from(omfSite)
+    into("$buildDir/generated/omf-assets/www/openomf")
+    onlyIf { omfSite.isDirectory() }
+}
+tasks.named('preBuild') { dependsOn 'bundleOpenOMF' }

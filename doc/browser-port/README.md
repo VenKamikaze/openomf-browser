@@ -32,6 +32,7 @@ the reference.
 | [`data-hosting.md`](data-hosting.md) | the game data the site serves, its terms, how the page downloads, checks and keeps it |
 | [`code-facts.md`](code-facts.md) | how it works: files, the build, the main loop, ENet on vnet, rooms, hidden tabs, persistence, the page's interface with the game |
 | [`PLAN.md`](PLAN.md) | the work plan: decisions D1 to D13, chunks C1 to C7 with their implementation notes, the user's decisions, fixes for upstream |
+| [`../../tools/android-tv-spike/README.md`](../../tools/android-tv-spike/README.md) | **Android TV spike** (NVIDIA Shield): an APK with a WebView, a diagnostics page and the bundled game, to test WebView and remote and gamepad input before choosing a route; how to sideload it, what to test, what to send back |
 
 ## Quick start
 
